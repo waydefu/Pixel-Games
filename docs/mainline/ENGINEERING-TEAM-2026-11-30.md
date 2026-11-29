@@ -23,6 +23,7 @@
 - 原候選基準：`npm run validate` 43/43，standalone HTML 858,111 bytes，externalAssets 0。
 - 完整 Node 回歸：111/111 PASS（原 43 + 新 68）；本機高並行時世界測試 worker 提前結束、個別重跑 7/7 通過，完整串行通過。`npm test` 使用 `--test-concurrency=1` 限制真實幾何測試的峰值資源；沒有移除／跳過任何 Node 測試或提高瀏覽器 timeout。最終候選證據以本 PR 的最終提交／Actions 運行為準。區分本機 Chromium (可取得版本) 與遠端釘版 Chromium，任何軟體光柵結果只是功能、GLSL、DOM、保存的證據，不是 F8 Ultra 的 FPS。
 - 第一輪 #151 遠端 E2E 發現：手機所有 45 shader linked、觸控、選單與存檔通過，但全流程在重新載入後超過 360 秒；桌面則一直走到新增的 context-loss 檢查才遇到 360 秒整體上限，另外 high file:// 已通過。診斷不是功能斷言失敗。依據實際 trace 將獨立的 reload 和 WebGL context loss 重新劃成獨立場景案例（各保留原斷言、保留 360 秒上限），並修正自動畫質開始階段的過量像素著色；後續 CI 結果仍需按最終 SHA 判讀。
+- 後續遠端 mobile 已顯示 2/2 實際案例 PASS（另兩項是桌面限定的預期 skip）；但 desktop 四個序列的場景冷啟動超過 CI job 原有 15 分鐘上限，runner CANCELLED。改用同一份完整 Playwright 測試集、固定每 runner 單一 worker 的 2 個 desktop shard（`--fully-parallel --shard=1/2`、`2/2`），不變動場景、畫質、測試 timeout 或 required check 的全綠條件；mobile 保持自己的 runner。以每個桌面 test 的獨立 context 分割，而非 mock、刪減或只選容易通過的 case。
 - `npm run test:e2e` 保留原有低檔 desktop/mobile gameplay、真存檔重載與預設高 file://，另加 modal/fault injection/context loss；真手機 file://、WebGL context driver 與重新烘焙、完整釣魚/四季/市集手動循環、POCO 橫直向與熱控、iOS Safari、音訊、美術 NOT RUN，彙總於 #120。
 
 ## 不宣稱完成／後續
