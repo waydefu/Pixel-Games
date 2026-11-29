@@ -194,6 +194,11 @@ test('saved progress survives full scene rebuild and reload', async ({ page, con
   await page.waitForFunction(() => window.__ready === true || window.__failed === true, null, { timeout: 150_000 });
   expect(await page.evaluate(() => window.__ready)).toBe(true);
   await page.locator('#go').click();
+  await page.waitForFunction(() => window.__game.G.started === true);
+  // Desktop gameplay requests pointer lock: release it before Playwright
+  // clicks a HUD button, exactly as in the full controls test above.
+  await page.evaluate(() => document.exitPointerLock?.());
+  await page.waitForFunction(() => !document.pointerLockElement);
   await page.locator('#menuBtn').click();
   await expect(page.locator('#menu')).toHaveClass('on');
   await page.locator('[data-k="save"]').click();
