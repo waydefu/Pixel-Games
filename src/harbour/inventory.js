@@ -13,51 +13,107 @@ export const CROPS = {   // medieval crops only (no potato, tomato, maize). days
 export const CROP_IDS = Object.keys(CROPS);
 export const FISH_PRICE = { herring: { n: "鯡魚", price: 3 }, mackerel: { n: "鯖魚", price: 4 }, plaice: { n: "比目魚", price: 5 }, bass: { n: "海鱸", price: 7 }, cod: { n: "鱈魚", price: 6 }, eel: { n: "鰻魚", price: 9 }, salmon: { n: "鮭魚", price: 12 }, tuna: { n: "黑鮪魚", price: 20 } };
 export const SEASON_NAMES = ["春", "夏", "秋", "冬"];
-const CAP = 200;
+export const STACK_CAP = 200;
+export const COIN_CAP = Number.MAX_SAFE_INTEGER;
+export function getItemInfo(id) {
+  if (typeof id !== "string") return null;
+  const separator = id.indexOf("_");
+  if (separator < 1) return null;
+  const kind = id.slice(0, separator), name = id.slice(separator + 1);
+  const list = kind === "seed" || kind === "crop" ? CROPS : kind === "fish" ? FISH_PRICE : null;
+  if (!list || !Object.hasOwn(list, name)) return null;
+  const item = list[name];
+  return { name: kind === "seed" ? item.n + "種子" : item.n, kind, price: kind === "seed" ? 0 : item.price };
+}
 const seedCost = c => Math.max(1, CROPS[c].price - 1);
-const itemName = id => { const [k, v] = [id.split("_")[0], id.slice(id.indexOf("_") + 1)]; if (k === "seed") return CROPS[v].n + "種子"; if (k === "crop") return CROPS[v].n; return FISH_PRICE[v].n; };
+const itemName = id => getItemInfo(id)?.name || "未知物品";
+const amount = n => Number.isSafeInteger(n) && n > 0;
+const safeBalance = n => Number.isSafeInteger(n) && n >= 0;
 
-export function createInventory({ G, toast, onChange }) {
+export function createInventory({ G, toast, onChange, onPause }) {
   const I = () => G.inv;                       // read through G each time: restore() replaces G.inv
-  const count = id => I().items[id] || 0;
-  const add = (id, n = 1) => { I().items[id] = Math.min(CAP, count(id) + n); onChange?.(); };
-  const take = (id, n = 1) => { if (count(id) < n) return false; I().items[id] -= n; if (!I().items[id]) delete I().items[id]; onChange?.(); return true; };
-  const itemPrice = id => { const [k, v] = [id.split("_")[0], id.slice(id.indexOf("_") + 1)]; return k === "crop" ? CROPS[v].price : k === "fish" ? FISH_PRICE[v].price : 0; };
+  const count = id => getItemInfo(id) && Object.hasOwn(I().items, id) && amount(I().items[id]) ? Math.min(STACK_CAP, I().items[id]) : 0;
+  const capacity = id => getItemInfo(id) ? STACK_CAP - count(id) : 0;
+  const add = (id, n = 1) => {
+    if (!getItemInfo(id) || !amount(n)) return 0;
+    const added = Math.min(capacity(id), n);
+    if (added) { I().items[id] = count(id) + added; onChange?.(); }
+    return added;
+  };
+  const take = (id, n = 1) => {
+    const held = count(id);
+    if (!getItemInfo(id) || !amount(n) || held < n) return false;
+    if (held === n) delete I().items[id]; else I().items[id] = held - n;
+    onChange?.(); return true;
+  };
   const sellAll = () => {
+    const selling = [];
     let gain = 0, n = 0;
-    for (const id of Object.keys(I().items)) if (id.startsWith("crop_") || id.startsWith("fish_")) { gain += itemPrice(id) * I().items[id]; n += I().items[id]; delete I().items[id]; }
-    if (!n) { toast("沒有可賣的作物或魚"); return; }
-    I().coins += gain; onChange?.(); toast("賣出 " + n + " 件，得 " + gain + " 金幣"); render();
+    for (const id of Object.keys(I().items)) {
+      const info = getItemInfo(id), held = count(id);
+      if (!info?.price || !held) continue;
+      selling.push(id); gain += info.price * held; n += held;
+    }
+    if (!n) { toast("沒有可賣的作物或魚"); return 0; }
+    if (!safeBalance(I().coins) || I().coins > COIN_CAP - gain) { toast("金幣已達上限，無法賣出"); return 0; }
+    for (const id of selling) delete I().items[id];
+    I().coins += gain; onChange?.(); toast("賣出 " + n + " 件，得 " + gain + " 金幣"); render(); return n;
   };
   const buySeed = c => {
-    const cost = seedCost(c); if (I().coins < cost) { toast("金幣不足（需要 " + cost + "）"); return; }
-    I().coins -= cost; add("seed_" + c, 1); toast("買了一包" + CROPS[c].n + "種子（-" + cost + "）"); render();
+    if (!Object.hasOwn(CROPS, c)) return false;
+    const id = "seed_" + c, cost = seedCost(c);
+    if (!capacity(id)) { toast("種子背包已滿，無法購買"); return false; }
+    if (!safeBalance(I().coins) || I().coins < cost) { toast("金幣不足（需要 " + cost + "）"); return false; }
+    I().coins -= cost; I().items[id] = count(id) + 1;
+    onChange?.(); toast("買了一包" + CROPS[c].n + "種子（-" + cost + "）"); render(); return true;
   };
   // ---------------------------------------------------------------- panel
-  const el = document.getElementById("inv");
-  let open = false, mode = "bag";
+  const el = typeof document !== "undefined" ? document.getElementById("inv") : null;
+  let open = false, mode = "bag", previouslyFocused = null;
   el?.addEventListener("pointerdown", e => e.stopPropagation());
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   function render() {
     if (!el) return;
-    const items = I().items, seedRows = CROP_IDS.filter(c => items["seed_" + c]).map(c => `<div class="ir"><span>${esc(itemName("seed_" + c))}</span><b>×${items["seed_" + c]}</b></div>`).join("") || '<p class="dim">沒有種子</p>';
-    const cropRows = Object.keys(items).filter(k => k.startsWith("crop_")).map(k => `<div class="ir"><span>${esc(itemName(k))}</span><b>×${items[k]}</b></div>`).join("") || '<p class="dim">沒有作物</p>';
-    const fishRows = Object.keys(items).filter(k => k.startsWith("fish_")).map(k => `<div class="ir"><span>${esc(itemName(k))}</span><b>×${items[k]}</b></div>`).join("") || '<p class="dim">沒有魚</p>';
-    const sel = G.farm.seedSel;
+    const focused = el.contains(document.activeElement) ? document.activeElement : null;
+    const focusedId = focused?.id, focusedSeed = focused?.dataset.buy;
+    const items = I().items, seedRows = CROP_IDS.filter(c => items["seed_" + c]).map(c => `<div class="ir"><span>${esc(itemName("seed_" + c))}</span><b>×${count("seed_" + c)}</b></div>`).join("") || '<p class="dim">沒有種子</p>';
+    const cropRows = Object.keys(items).filter(k => getItemInfo(k)?.kind === "crop").map(k => `<div class="ir"><span>${esc(itemName(k))}</span><b>×${count(k)}</b></div>`).join("") || '<p class="dim">沒有作物</p>';
+    const fishRows = Object.keys(items).filter(k => getItemInfo(k)?.kind === "fish").map(k => `<div class="ir"><span>${esc(itemName(k))}</span><b>×${count(k)}</b></div>`).join("") || '<p class="dim">沒有魚</p>';
+    const sel = CROP_IDS.includes(G.farm.seedSel) ? G.farm.seedSel : null;
     const bag = `<h4>種子　<small class="dim">按 G 切換選取${sel ? "：" + esc(CROPS[sel].n) : ""}</small></h4>${seedRows}<h4>作物</h4>${cropRows}<h4>魚</h4>${fishRows}`;
     const market = `<h4>購買種子</h4><div class="grid2">${CROP_IDS.map(c => `<button data-buy="${c}">${esc(CROPS[c].n)} (${seedCost(c)} 金)</button>`).join("")}</div>
       <h4>賣出</h4><p class="dim">作物與魚都以固定單價收購，一鍵全部賣出。</p><button id="invSell" class="wide">全部賣出</button>`;
-    el.innerHTML = `<div class="mcard"><div class="mh"><b>${mode === "market" ? "市集攤位" : "背包"}</b><span id="invX">✕</span></div>
-      <p class="coins">金幣 <b>${I().coins}</b></p>${mode === "market" ? market : bag}
+    el.innerHTML = `<div class="mcard"><div class="mh"><b id="invTitle">${mode === "market" ? "市集攤位" : "背包"}</b><button id="invX" class="modal-close" type="button" aria-label="關閉背包">✕</button></div>
+      <p class="coins">金幣 <b>${safeBalance(I().coins) ? I().coins : 0}</b></p>${mode === "market" ? market : bag}
       ${mode === "bag" ? '<p class="dim">I 開關背包・E 農地互動・G 切換種子・F 釣竿</p>' : ""}</div>`;
     el.querySelector("#invX").onclick = close;
     el.querySelectorAll("[data-buy]").forEach(b => b.onclick = () => buySeed(b.dataset.buy));
     const s = el.querySelector("#invSell"); if (s) s.onclick = sellAll;
+    if (focused) { const next = [...el.querySelectorAll("button")].find(b => focusedId ? b.id === focusedId : b.dataset.buy === focusedSeed); (next || el.querySelector("#invX"))?.focus(); }
   }
-  function show(m) { if (!el) return; mode = m; open = true; render(); el.classList.add("on"); G.paused = true; document.exitPointerLock?.(); }
-  function close() { if (!open) return; open = false; el?.classList.remove("on"); G.paused = false; }
+  function show(m) {
+    if (!el || (G.paused && !open)) return;
+    if (!open) previouslyFocused = document.activeElement;
+    mode = m; open = true; G.paused = true; onPause?.(); document.exitPointerLock?.();
+    render(); el.classList.add("on"); el.querySelector("#invX")?.focus();
+  }
+  function close() {
+    if (!open) return;
+    open = false; el?.classList.remove("on"); G.paused = false; onPause?.();
+    const target = previouslyFocused?.isConnected && previouslyFocused !== document.body ? previouslyFocused : document.getElementById("view");
+    target?.focus?.({preventScroll:true}); previouslyFocused = null;
+  }
+  el?.addEventListener("keydown", e => {
+    if (!open || e.key !== "Tab") return;
+    const controls = [...el.querySelectorAll("button:not([disabled])")];
+    const first = controls[0], last = controls[controls.length - 1];
+    if (!first) { e.preventDefault(); return; }
+    if (!el.contains(document.activeElement) || (e.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+      e.preventDefault(); (e.shiftKey ? last : first).focus();
+    }
+  });
   return {
-    add, take, count, sellAll, buySeed,
+    add, take, count, capacity, sellAll, buySeed,
     toggle: () => { if (open) close(); else if (!G.paused) show("bag"); },
     openMarket: () => show("market"),
     isOpen: () => open, close, refresh: () => { if (open) render(); },

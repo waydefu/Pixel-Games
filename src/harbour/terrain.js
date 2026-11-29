@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { GRID } from "./world.js";
 import { clamp, smoothstep } from "./util.js";
 
+export const TERRAIN_BOUNDS = Object.freeze({ minX: -512, minZ: -512, maxX: 512, maxZ: 512 });
 export const MASK = { x0: -320, z0: -320, size: 512 };   // metres covered by the mask texture (0.5 m / texel)
 
 export function buildMaskTexture(W) {
@@ -23,9 +24,10 @@ export function buildMaskTexture(W) {
 
 export function buildTerrain(W, material, opts = {}) {
   const group = new THREE.Group(); group.name = "terrain";
-  const CH = 128, x0 = -512, z0 = -512, nc = 8;
+  const CH = 128, x0 = TERRAIN_BOUNDS.minX, z0 = TERRAIN_BOUNDS.minZ;
+  const nx = (TERRAIN_BOUNDS.maxX - x0) / CH, nz = (TERRAIN_BOUNDS.maxZ - z0) / CH;
   const stats = { verts: 0, tris: 0, chunks: 0 };
-  for (let cj = 0; cj < nc; cj++) for (let ci = 0; ci < nc; ci++) {
+  for (let cj = 0; cj < nz; cj++) for (let ci = 0; ci < nx; ci++) {
     const cx = x0 + (ci + .5) * CH, cz = z0 + (cj + .5) * CH;
     const inTown = cx > -380 && cx < 260 && cz > -340 && cz < 250;
     const dTown = Math.hypot(Math.max(0, Math.abs(cx + 50) - 240), Math.max(0, Math.abs(cz + 30) - 220));

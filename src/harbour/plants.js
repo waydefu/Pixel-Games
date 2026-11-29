@@ -7,7 +7,7 @@ import { L } from "./textures.js";
 import { mulberry32, clamp, smoothstep, makeNoise } from "./util.js";
 import { foliageCards, foliageGeometry, newFol, makeFoliageMaterial, WIND } from "./vegetation.js";
 import { HRECT } from "./water.js";
-import { MASK } from "./terrain.js";
+import { MASK, TERRAIN_BOUNDS } from "./terrain.js";
 import { wallGeo } from "./geo.js";
 
 // ------------------------------------------------------------------------------------------------ lofted tubes (trunks, limbs)
@@ -348,7 +348,10 @@ export function placePlants(W, opts = {}) {
     for (let k = 0; k < 2; k++) {
       const fx = b.front.nx, fz = b.front.nz, side = k ? 1 : -1, off = b.hd + 0.8; const x = b.x + fx * off + b.ax * side * (b.hw * 0.7), z = b.z + fz * off + b.az * side * (b.hw * 0.7);
       if (buildDist(x, z) < 0.4 || W.roadDistAt(x, z) < 1.0 || W.H(x, z) < 1.2) continue; const col = BED_COLS[Math.floor(rnd() * BED_COLS.length)];
-      for (let c = 0; c < 5; c++) beds.push({ x: x + (rnd() - 0.5) * 1.8, y: W.H(x, z) - 0.02, z: z + (rnd() - 0.5) * 1.4, s: 0.8 + rnd() * 0.5, r: rnd() * 6.28, col: BED_COLS.indexOf(col) });
+      for (let c = 0; c < 5; c++) {
+        const px = x + (rnd() - 0.5) * 1.8, pz = z + (rnd() - 0.5) * 1.4;
+        beds.push({ x: px, y: W.H(px, pz) - 0.02, z: pz, s: 0.8 + rnd() * 0.5, r: rnd() * 6.28, col: BED_COLS.indexOf(col) });
+      }
     }
   }
   // wild shrubs along the shore and hedgerows
@@ -511,14 +514,14 @@ export function makeGrass2(heightTex, maskTex, csm, opts = {}) {
   const geo = new THREE.InstancedBufferGeometry(); geo.index = tuft.index; geo.attributes = tuft.attributes; geo.instanceCount = side * side; geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0, side: THREE.DoubleSide });
   const U = { uGrassCam: { value: new THREE.Vector3() }, uGrassSide: { value: side }, uGrassCell: { value: cell }, uGrassR: { value: R }, uHeight: { value: heightTex }, uHRect: { value: new THREE.Vector3(HRECT.x0, HRECT.z0, HRECT.size) },
-    uMask: { value: maskTex }, uMaskRect: { value: new THREE.Vector3(MASK.x0, MASK.z0, MASK.size) }, uWind: WIND, uGrassDensity: { value: 1 },
+    uMask: { value: maskTex }, uMaskRect: { value: new THREE.Vector3(MASK.x0, MASK.z0, MASK.size) }, uTerrainBounds: { value: new THREE.Vector4(TERRAIN_BOUNDS.minX, TERRAIN_BOUNDS.minZ, TERRAIN_BOUNDS.maxX, TERRAIN_BOUNDS.maxZ) }, uWind: WIND, uGrassDensity: { value: 1 },
     uFarm: { value: new THREE.Vector4(0, 0, -1, -1) }, uForestTex: { value: forestTex }, uForestRect: { value: new THREE.Vector3(forestRect.x0, forestRect.z0, forestRect.size) }, uSunDirW: AU.uSunDirW, uNight: AU.uNight, uNightG: AU.uNight, uExcl: { value: exclTex }, uExclRect: { value: new THREE.Vector3(exclRect.x0, exclRect.z0, exclRect.size) } };   // farm field rectangle (x0,z0,x1,z1) where no grass grows; set by main.js
   const edit = function grass2Edit(sh) {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", `#include <common>
 ${SEASON_GLSL}
-uniform float uTime; uniform vec3 uGrassCam; uniform vec4 uFarm; uniform sampler2D uExcl; uniform vec3 uExclRect; uniform sampler2D uForestTex; uniform vec3 uForestRect; uniform vec3 uSunDirW; uniform float uNight; uniform float uGrassSide, uGrassCell, uGrassR, uWind, uGrassDensity; uniform highp sampler2D uHeight; uniform sampler2D uMask; uniform vec3 uHRect, uMaskRect;
+uniform float uTime; uniform vec3 uGrassCam; uniform vec4 uFarm, uTerrainBounds; uniform sampler2D uExcl; uniform vec3 uExclRect; uniform sampler2D uForestTex; uniform vec3 uForestRect; uniform vec3 uSunDirW; uniform float uNight; uniform float uGrassSide, uGrassCell, uGrassR, uWind, uGrassDensity; uniform highp sampler2D uHeight; uniform sampler2D uMask; uniform vec3 uHRect, uMaskRect;
 varying vec3 vGrassCol; varying float vGrassAO; varying float vFl; varying float vU; varying float vSt;
 float gh21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(gh21(i), gh21(i + vec2(1, 0)), f.x), mix(gh21(i + vec2(0, 1)), gh21(i + vec2(1, 1)), f.x), f.y); }
@@ -530,7 +533,12 @@ float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         gp_ += (vec2(h1_, h2_) - 0.5) * uGrassCell * 1.5;
         float dcam_ = length(gp_ - uGrassCam.xz);
         float keep_ = step(dcam_, uGrassR) * step(h3_, uGrassDensity * (1.0 - 0.9 * smoothstep(uGrassR * 0.5, uGrassR, dcam_)));
-        vec2 huv_ = (gp_ - uHRect.xy) / uHRect.z; float gy_ = textureLod(uHeight, huv_, 0.0).r;
+        keep_ *= step(uTerrainBounds.x, gp_.x) * step(gp_.x, uTerrainBounds.z) * step(uTerrainBounds.y, gp_.y) * step(gp_.y, uTerrainBounds.w);
+        // Height samples are baked at inclusive world endpoints; map to texel centres,
+        // matching the water shader. No grass in land-like samples beyond rendered terrain.
+        vec2 huv_ = (gp_ - uHRect.xy) / uHRect.z, htSize_ = vec2(textureSize(uHeight, 0));
+        huv_ = (huv_ * (htSize_ - 1.0) + 0.5) / htSize_;
+        float gy_ = textureLod(uHeight, huv_, 0.0).r;
         vec2 muv_ = (gp_ - uMaskRect.xy) / uMaskRect.z; vec4 mk_ = textureLod(uMask, muv_, 0.0);
         float inMask_ = step(0.0, muv_.x) * step(muv_.x, 1.0) * step(0.0, muv_.y) * step(muv_.y, 1.0);
         float paved_ = inMask_ * max(max(mk_.r, mk_.g), mk_.b * 0.9); float rdist_ = mix(99.0, mk_.a * 24.0 - 4.0, inMask_);

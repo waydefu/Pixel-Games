@@ -35,14 +35,27 @@ jobs:
         with:
           path: dist
   e2e:
-    name: Mainline E2E ${{ matrix.project }}
+    name: Mainline E2E ${{ matrix.label }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        project: [desktop-chromium, mobile-chromium]
+        # Every desktop test still runs exactly once. Four expensive, fully
+        # isolated procedural-scene boots exceed the 15-minute runner budget
+        # if serialized in one job even when each test meets its own timeout.
+        # Dedicated shards keep all assertions and all existing time limits.
+        include:
+          - project: desktop-chromium
+            shard: '1/2'
+            label: desktop-chromium-1-of-2
+          - project: desktop-chromium
+            shard: '2/2'
+            label: desktop-chromium-2-of-2
+          - project: mobile-chromium
+            shard: '1/1'
+            label: mobile-chromium
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -59,12 +72,12 @@ jobs:
       - name: Install pinned Playwright Chromium shell
         run: npx playwright install --only-shell chromium
       - name: Real shaders, desktop/touch controls, inventory, save/reload and file offline
-        run: npm run test:e2e -- --project=${{ matrix.project }}
+        run: npm run test:e2e -- --project=${{ matrix.project }} --fully-parallel --workers=1 --shard=${{ matrix.shard }}
       - name: Keep screenshots, shader observations and failure traces
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: mainline-evidence-${{ matrix.project }}
+          name: mainline-evidence-${{ matrix.label }}
           path: test-results/
           retention-days: 14
           if-no-files-found: error

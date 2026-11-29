@@ -48,16 +48,16 @@ M grass(vec2 uv) {
   float bl = b1 * 0.4 + b2 * 0.35 + b3 * 0.25;
   vec3 g1 = vec3(0.050, 0.115, 0.022), g2 = vec3(0.115, 0.170, 0.040), dry = vec3(0.20, 0.165, 0.065);
   m.a = mix(g1, g2, smoothstep(0.3, 0.7, macro)); m.a = mix(m.a, dry, smoothstep(0.60, 0.85, lowv) * 0.65);
-  vec3 cl = voro(uv, 18.0, 1.0); m.a = mix(m.a, vec3(0.06, 0.15, 0.04), step(0.82, cl.z) * smoothstep(0.42, 0.25, cl.x) * 0.8);
+  vec3 cl = voro(uv, 18.0, 1.0); m.a = mix(m.a, vec3(0.06, 0.15, 0.04), step(0.82, cl.z) * (1.0 - smoothstep(0.25, 0.42, cl.x)) * 0.8);
   m.a *= 0.62 + 0.75 * smoothstep(-0.35, 0.6, bl);
   m.h = clamp(0.5 + bl * 0.9, 0.0, 1.0); m.ao = mix(0.5, 1.0, smoothstep(-0.5, 0.55, bl)); m.r = 0.84; m.b = 0.55; return m;
 }
 M dirt(vec2 uv) {
   M m; float n = fbm(uv, 4.0, 5) + 0.5, n2 = fbm(uv + 5.3, 12.0, 3) + 0.5;
-  vec3 pv = voro(uv, 30.0, 1.0); float peb = smoothstep(0.30, 0.14, pv.x) * step(0.62, pv.z);
+  vec3 pv = voro(uv, 30.0, 1.0); float peb = (1.0 - smoothstep(0.14, 0.30, pv.x)) * step(0.62, pv.z);
   m.a = mix(vec3(0.115, 0.075, 0.045), vec3(0.20, 0.145, 0.09), n); m.a *= 0.8 + 0.4 * n2;
   m.a = mix(m.a, vec3(0.19, 0.16, 0.12) * (0.55 + 0.6 * pv.z), peb * 0.8);
-  float crack = smoothstep(0.06, 0.0, voro(warp(uv, 4.0, 0.06), 6.0, 1.0).y - voro(warp(uv, 4.0, 0.06), 6.0, 1.0).x) * smoothstep(0.55, 0.3, n);
+  float crack = (1.0 - smoothstep(0.0, 0.06, voro(warp(uv, 4.0, 0.06), 6.0, 1.0).y - voro(warp(uv, 4.0, 0.06), 6.0, 1.0).x)) * (1.0 - smoothstep(0.3, 0.55, n));
   m.a *= 1.0 - 0.35 * crack;
   m.h = n * 0.6 + peb * 0.35 - crack * 0.25 + n2 * 0.1; m.ao = 1.0 - crack * 0.5; m.r = mix(0.95, 0.8, peb); m.b = 1.2; return m;
 }
@@ -65,7 +65,7 @@ M rock(vec2 uv) {
   M m; vec2 w = warp(uv, 3.0, 0.07);
   float strata = gnoise(vec2(w.x * 6.0, w.y * 22.0), vec2(6.0, 22.0)) * 0.5 + fbm(w, 5.0, 5);
   float rid = 1.0 - abs(gnoise(w * 7.0, vec2(7.0))); rid = rid * rid;
-  vec3 v = voro(warp(uv, 5.0, 0.05), 7.0, 1.0); float joint = smoothstep(0.10, 0.0, v.y - v.x);
+  vec3 v = voro(warp(uv, 5.0, 0.05), 7.0, 1.0); float joint = (1.0 - smoothstep(0.0, 0.10, v.y - v.x));
   float n = fbm(uv + 2.7, 8.0, 5);
   vec3 c0 = vec3(0.13, 0.12, 0.105), c1 = vec3(0.26, 0.235, 0.20), c2 = vec3(0.19, 0.15, 0.11);
   m.a = mix(c0, c1, smoothstep(-0.25, 0.3, strata + n * 0.7)); m.a = mix(m.a, c2, smoothstep(0.1, 0.5, fbm(uv + 8.1, 3.0, 3) + 0.2) * 0.45);
@@ -102,7 +102,7 @@ M wood(vec2 uv) { // vertical weathered boards
   float n = fbm(uv, 3.0, 4) + 0.5;
   vec3 base = mix(vec3(0.085, 0.052, 0.030), vec3(0.20, 0.135, 0.08), hb * 0.8 + hs * 0.2); base = mix(base, vec3(0.20, 0.18, 0.15), smoothstep(0.5, 0.9, n + hb * 0.3) * 0.5);   // weathered silver patches
   m.a = base * (0.6 + 0.55 * grain + 0.25 * grain2);
-  float gap = smoothstep(0.045, 0.0, bx) + smoothstep(0.955, 1.0, bx); float knot = smoothstep(0.1, 0.0, length(vec2((bx - 0.5) * 2.0, fract(y * 2.0 + 0.2) * 2.0 - 1.0) * vec2(1.0, 0.35)) - 0.1) * step(0.7, hs);
+  float gap = (1.0 - smoothstep(0.0, 0.045, bx)) + smoothstep(0.955, 1.0, bx); float knot = (1.0 - smoothstep(0.0, 0.1, length(vec2((bx - 0.5) * 2.0, fract(y * 2.0 + 0.2) * 2.0 - 1.0) * vec2(1.0, 0.35)) - 0.1)) * step(0.7, hs);
   m.a *= 1.0 - 0.7 * gap - 0.45 * knot;
   m.h = 0.6 + 0.2 * grain + 0.15 * grain2 - gap * 0.6; m.ao = 1.0 - gap * 0.7; m.r = 0.78; m.b = 1.0; return m;
 }
@@ -116,7 +116,7 @@ M plaster(vec2 uv) {
   M m; float n = fbm(uv, 3.0, 5) + 0.5, n2 = fbm(uv + 4.4, 14.0, 3) + 0.5, stain = smoothstep(0.55, 0.85, fbm(uv * vec2(1.0, 0.5) + 9.0, 2.0, 4) + 0.5);
   vec3 lime = vec3(0.60, 0.565, 0.49); m.a = lime * (0.88 + 0.22 * n) * (0.94 + 0.1 * n2);
   m.a = mix(m.a, vec3(0.30, 0.27, 0.21), stain * 0.55);
-  vec3 cr = voro(warp(uv, 4.0, 0.05), 5.0, 1.0); float crack = smoothstep(0.035, 0.0, cr.y - cr.x) * smoothstep(0.45, 0.7, n2);
+  vec3 cr = voro(warp(uv, 4.0, 0.05), 5.0, 1.0); float crack = (1.0 - smoothstep(0.0, 0.035, cr.y - cr.x)) * smoothstep(0.45, 0.7, n2);
   m.a *= 1.0 - 0.45 * crack; float grit = gnoise(uv * 130.0, vec2(130.0));
   m.h = n * 0.45 + n2 * 0.3 + grit * 0.12 - crack * 0.35; m.ao = 1.0 - crack * 0.4; m.r = 0.92; m.b = 0.9; return m;
 }
@@ -125,7 +125,7 @@ M clay(vec2 uv) {
   float xo = uv.x * cols + (mod(ri, 2.0) < 1.0 ? 0.0 : 0.5); float ci = floor(xo); float fx = fract(xo);
   float hs = hash12(vec2(ci, ri) + mod(ri, 2.0) * 0.0); float hs2 = hash12(vec2(ci + 31.0, ri + 7.0));
   float curve = 1.0 - pow(abs(fx - 0.5) * 2.0, 2.0) * 0.25; float shade = smoothstep(0.0, 0.14, fy) * (0.55 + 0.45 * smoothstep(0.15, 0.9, fy)); // under-lap darkening
-  float gapx = smoothstep(0.06, 0.0, min(fx, 1.0 - fx)); float edge = smoothstep(0.0, 0.06, fy);
+  float gapx = (1.0 - smoothstep(0.0, 0.06, min(fx, 1.0 - fx))); float edge = smoothstep(0.0, 0.06, fy);
   vec3 c = mix(vec3(0.20, 0.050, 0.030), vec3(0.38, 0.115, 0.065), hs); c = mix(c, vec3(0.26, 0.16, 0.10), step(0.88, hs2) * 0.6);
   float n = fbm(uv, 6.0, 4) + 0.5; c = mix(c, vec3(0.10, 0.14, 0.05), smoothstep(0.62, 0.9, n + hs2 * 0.2) * 0.55);   // moss
   c *= 0.75 + 0.5 * fbm(uv + 2.0, 30.0, 2) + 0.2;
@@ -134,7 +134,7 @@ M clay(vec2 uv) {
 M slate(vec2 uv) {
   M m; float rows = 11.0, cols = 7.0; float ry = uv.y * rows; float ri = floor(ry); float fy = fract(ry);
   float xo = uv.x * cols + hash12(vec2(ri, 4.0)) * 5.0; float ci = floor(xo); float fx = fract(xo);
-  float hs = hash12(vec2(ci, ri + 40.0)); float gap = smoothstep(0.05, 0.0, min(fx, 1.0 - fx));
+  float hs = hash12(vec2(ci, ri + 40.0)); float gap = (1.0 - smoothstep(0.0, 0.05, min(fx, 1.0 - fx)));
   float shade = smoothstep(0.0, 0.1, fy) * (0.6 + 0.4 * smoothstep(0.1, 0.8, fy));
   vec3 c = mix(vec3(0.045, 0.05, 0.06), vec3(0.11, 0.12, 0.135), hs); float n = fbm(uv, 7.0, 4) + 0.5; c *= 0.8 + 0.45 * n;
   c = mix(c, vec3(0.12, 0.15, 0.06), smoothstep(0.7, 0.95, n + hs * 0.25) * 0.5);
@@ -154,7 +154,7 @@ M ashlar(vec2 uv) {
   float len = 2.0 + floor(hash12(vec2(ri, 1.0)) * 2.0); float xo = uv.x * 4.0 * (len / 3.0) + hash12(vec2(ri, 2.0)) * 7.0; float ci = floor(xo); float fx = fract(xo);
   // keep periodicity by snapping column count to an integer per row
   float cnt = len * 2.0; xo = uv.x * cnt + hash12(vec2(ri, 2.0)) * cnt; ci = floor(xo); fx = fract(xo);
-  float hs = hash12(vec2(mod(ci, cnt), ri + 50.0)); float mort = smoothstep(0.035, 0.0, min(fx, 1.0 - fx) * 0.5) + smoothstep(0.05, 0.0, min(fy, 1.0 - fy));
+  float hs = hash12(vec2(mod(ci, cnt), ri + 50.0)); float mort = (1.0 - smoothstep(0.0, 0.035, min(fx, 1.0 - fx) * 0.5)) + (1.0 - smoothstep(0.0, 0.05, min(fy, 1.0 - fy)));
   mort = clamp(mort, 0.0, 1.0);
   vec3 c = mix(vec3(0.20, 0.185, 0.16), vec3(0.40, 0.37, 0.32), hs); c = mix(c, vec3(0.36, 0.30, 0.22), step(0.85, hs) * 0.5);
   float n = fbm(uv, 8.0, 5) + 0.5, grit = gnoise(uv * 110.0, vec2(110.0)); c *= 0.75 + 0.5 * n; c *= 0.93 + 0.14 * grit;
@@ -195,7 +195,7 @@ M brickGen(vec2 uv, float rows, float cols, float tone, float glazeP, float wear
   // weathering: lighter efflorescence patches and darker soot/moss near the bottom of each course
   float eff = smoothstep(0.62, 0.9, fbm(uv + 13.0, 5.0, 3) + 0.5) * wear;
   c = mix(c, vec3(0.30, 0.28, 0.25), eff * 0.5 * (1.0 - glaze));
-  c *= 1.0 - 0.25 * wear * smoothstep(0.7, 0.0, fy);
+  c *= 1.0 - 0.25 * wear * (1.0 - smoothstep(0.0, 0.7, fy));
   vec3 mort = vec3(0.42, 0.39, 0.34) * (0.8 + 0.3 * n);
   m.a = mix(mort, c, brick); m.h = brick * (0.75 + 0.2 * hs + 0.05 * g) * (0.9 + 0.1 * smoothstep(0.0, 0.2, fx * (1.0 - fx))) + (1.0 - brick) * 0.1;
   m.ao = mix(0.45, 1.0, brick); m.r = mix(0.95, 0.5 + 0.3 * hs, brick); m.b = 2.0; return m;
@@ -206,7 +206,7 @@ M tileRed2(vec2 uv) {   // older red roof tile: fewer, more worn, more lichen an
   float xo = uv.x * cols + (mod(ri, 2.0) < 1.0 ? 0.0 : 0.5); float ci = floor(xo); float fx = fract(xo);
   float cm = mod(ci, cols), hs = hash12(vec2(cm, ri) + 5.0), hs2 = hash12(vec2(cm + 31.0, ri + 7.0));
   float curve = 1.0 - pow(abs(fx - 0.5) * 2.0, 2.0) * 0.25; float shade = smoothstep(0.0, 0.14, fy) * (0.5 + 0.5 * smoothstep(0.15, 0.9, fy));
-  float gapx = smoothstep(0.08, 0.0, min(fx, 1.0 - fx));
+  float gapx = (1.0 - smoothstep(0.0, 0.08, min(fx, 1.0 - fx)));
   vec3 c = mix(vec3(0.22, 0.055, 0.04), vec3(0.34, 0.09, 0.05), hs); c = mix(c, vec3(0.20, 0.13, 0.12), step(0.8, hs2) * 0.5);
   float n = fbm(uv, 5.0, 4) + 0.5; c = mix(c, vec3(0.13, 0.16, 0.07), smoothstep(0.55, 0.85, n + hs2 * 0.2) * 0.7);   // lichen patches
   c *= 0.7 + 0.5 * fbm(uv + 4.0, 24.0, 2) + 0.15;
@@ -218,7 +218,7 @@ M birch(vec2 uv) {   // Betula: chalk-white papery bark, dark horizontal lentice
   vec2 p = vec2(uv.x * 7.0, uv.y * 22.0 + 1.7 * gnoise(uv * 6.0, vec2(6.0))); vec2 ci = floor(p); vec2 f = fract(p);
   float hh = hash12(ci), hl = hash12(ci + 17.0);
   float len = mix(0.35, 0.9, hl), dash = smoothstep(0.5 - 0.2, 0.5 - 0.07, abs(f.y - 0.5)) * 0.0;
-  float dy = smoothstep(0.17, 0.05, abs(f.y - 0.5)), dx = smoothstep(len * 0.5, len * 0.5 - 0.15, abs(f.x - 0.5)); float lent = dy * dx * step(0.35, hh);
+  float dy = (1.0 - smoothstep(0.05, 0.17, abs(f.y - 0.5))), dx = (1.0 - smoothstep(len * 0.5 - 0.15, len * 0.5, abs(f.x - 0.5))); float lent = dy * dx * step(0.35, hh);
   base = mix(base, vec3(0.045, 0.04, 0.035), lent * 0.92);
   float curl = smoothstep(0.7, 0.85, fbm(uv * vec2(1.5, 0.8) + 21.0, 5.0, 3) + 0.5); base = mix(base, vec3(0.62, 0.47, 0.33), curl * 0.5);
   m.a = base; m.h = 0.5 + 0.3 * lent + 0.15 * curl + 0.1 * n; m.ao = 1.0 - 0.45 * lent; m.r = mix(0.6, 0.9, lent); m.b = 1.2; return m;
@@ -252,7 +252,8 @@ M mossStone(vec2 uv) { // damp ashlar courses with moss concentrated at the repe
   float joint = clamp(jx + jy, 0.0, 1.0), stone = 1.0 - joint;
   float n = fbm(uv + 2.1, 7.0, 4) + 0.5, grit = gnoise(uv * vec2(48.0, 48.0), vec2(48.0, 48.0)) * 0.5 + 0.5;
   vec3 v = voro(uv, 5.0, 0.9);
-  float waterline = exp(-pow((fract(uv.y + 0.5) - 0.5) / 0.24, 2.0));
+  float waterOffset = (fract(uv.y + 0.5) - 0.5) / 0.24;
+  float waterline = exp(-waterOffset * waterOffset);
   float damp = clamp(waterline * (0.65 + 0.35 * (fbm(uv + 11.0, 2.0, 4) + 0.5)), 0.0, 1.0);
   float moss = damp * (1.0 - smoothstep(0.16, 0.37, v.x)) * smoothstep(0.48, 0.72, v.z) * stone;
   vec3 c = mix(vec3(0.20, 0.19, 0.16), vec3(0.36, 0.34, 0.29), hs) * (0.82 + 0.25 * n + 0.08 * grit);

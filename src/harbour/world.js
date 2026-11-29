@@ -66,8 +66,15 @@ export function buildWorld(seed = 7) {
       for (let t = 1; t > 0.2; t -= 0.01) { x = WALL_C.x + Math.cos(a) * (WALL_RX - 40) * t; z = WALL_C.z + Math.sin(a) * (WALL_RZ - 40) * t; if (W.coastS(x, z) < -8) break; }
       R.push({ x, z, ok: W.coastS(x, z) < -8 && pointInPoly(W.wall.pts, x, z) });
     }
+    // Start immediately after a bad point so the longest contiguous dry arc may wrap across 0°.
+    // If the entire ring is dry, explicitly close it without connecting across an invalid point.
+    const gap = R.findIndex(p => !p.ok);
+    if (gap < 0) return [...R, R[0]].map(({ x, z }) => ({ x, z }));
     let best = [], cur = [];
-    for (const p of R) { if (p.ok) { cur.push({ x: p.x, z: p.z }); if (cur.length > best.length) best = cur; } else cur = []; }
+    for (let k = 1; k <= R.length; k++) {
+      const p = R[(gap + k) % R.length];
+      if (p.ok) { cur.push({ x: p.x, z: p.z }); if (cur.length > best.length) best = cur; } else cur = [];
+    }
     return best.length >= 8 ? best : null;
   };
   W.baseH = (x, z) => {
@@ -116,14 +123,16 @@ export function buildWorld(seed = 7) {
   };
   W.roads = [];
   function addRoad(id, kind, width, pts, dense0) {
-    const r = { id, kind, width, pts: pts ? pts.map(p => ({ x: p[0], z: p[1] })) : [] };
+    const point = p => Array.isArray(p) ? { x: p[0], z: p[1] } : { x: p.x, z: p.z };
+    const r = { id, kind, width, pts: pts ? pts.map(point) : [] };
     let dense = [];
-    if (dense0) dense = dense0.map(p => ({ x: p.x, z: p.z }));
+    if (dense0) dense = dense0.map(point);
     else for (let i = 0; i < r.pts.length - 1; i++) {
       const a = r.pts[i], b = r.pts[i + 1], len = Math.hypot(b.x - a.x, b.z - a.z), nn = Math.max(1, Math.round(len / 4));
       for (let k = 0; k < nn; k++) { const t = k / nn; dense.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }); }
       if (i === r.pts.length - 2) dense.push({ x: b.x, z: b.z });
     }
+    if (dense.length < 2 || dense.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.z))) throw new Error(`Invalid road geometry: ${id}`);
     for (let pass = 0; pass < 3; pass++) for (let i = 1; i < dense.length - 1; i++) dense[i] = { x: (dense[i - 1].x + dense[i].x * 2 + dense[i + 1].x) / 4, z: (dense[i - 1].z + dense[i].z * 2 + dense[i + 1].z) / 4 };
     let sLen = 0; dense[0].s = 0;
     for (let i = 1; i < dense.length; i++) { sLen += Math.hypot(dense[i].x - dense[i - 1].x, dense[i].z - dense[i - 1].z); dense[i].s = sLen; }
@@ -178,7 +187,11 @@ export function buildWorld(seed = 7) {
   addRoad("north", "street", 5.2, extendToWall([[-14, -4], [-24, -24], [-38, -42], [-50, -52], [-58, -80], [-58, -112], [-52, -146]]));
   addRoad("hill", "lane", 3.8, extendToWall([[-96, -12], [-116, -40], [-132, -74], [-160, -118], [-186, -142]]));
   addRoad("east", "street", 5.0, extendToWall([[46, 42], [72, 30], [100, 30], [122, 42]]));
-  { const rp = ringRoadPts(); if (rp) addRoad("ring", "street", 4.6, rp); }
+  // The original ring slot consumed frontage/lane RNG but had length zero (object points
+  // were read as arrays). Retain its generation slot until existing lots are assembled: a
+  // late ring infill restores the missing road without rerolling every seeded street/house.
+  const ringPts = ringRoadPts();
+  if (ringPts) W.roads.push({ id: "ring", kind: "street", width: 4.6, pts: ringPts, dense: [], length: 0 });
   addRoad("radial", "street", 4.6, [[-6, 12], [-30, 50], [-50, 90]]);
   addRoad("radialE", "street", 4.6, [[24, 6], [50, -18], [72, -52], [88, -84]]);
   addRoad("radialW", "street", 4.6, [[-30, 34], [-80, 46], [-120, 70], [-150, 96]]);
@@ -399,11 +412,12 @@ export function buildWorld(seed = 7) {
     }
   }
   // tavern: the largest timber house closest to the harbour end of the main street
-  {
+  function chooseTavern() {
     let best = null, bd = 1e9;
     for (const b of W.buildings) if (b.kind === "timber" && b.floors >= 2 && b.w > 8) { const d = Math.hypot(b.x - 60, b.z - 56); if (d < bd) { bd = d; best = b; } }
     if (best) { best.kind = "tavern"; W.landmarks.tavern = best; }
   }
+  chooseTavern();
   // second row: cottages and small houses in the backyards behind street frontages (centre and inner ring)
   {
     for (const b of W.buildings.slice()) {
@@ -417,6 +431,77 @@ export function buildWorld(seed = 7) {
       const nb = { kind: rnd() < 0.7 ? "cottage" : "timber", x: cx, z: cz, ax: b.ax, az: b.az, hw: wd / 2, hd: dep / 2, w: wd, d: dep, floors: rnd() < 0.6 ? 1 : 2, district: b.district, road: b.road, side: b.side, front: { nx: b.front.nx, nz: b.front.nz }, seed: Math.floor(rnd() * 1e9), backyard: true };
       placed.push(nb); W.buildings.push(nb);
     }
+  }
+  // Complete the deferred ring without changing the RNG stream or moving established lots.
+  if (ringPts) {
+    const index = W.roads.findIndex(r => r.id === "ring");
+    W.roads.splice(index, 1);
+    addRoad("ring", "street", 4.6, ringPts);
+    W.roads.splice(index, 0, W.roads.pop());
+  }
+  // The original east gate's road runs through the sailors' church. Keep the landmark
+  // itself and the old street coordinates; if the gate intersects it, look along that same
+  // coastal wall edge for a clear, dry passage connected to the newly restored ring road.
+  const eastGate = W.wall.gates.find(g => g.road.id === "east"), church = W.landmarks.nikolai;
+  const ring = W.roads.find(r => r.id === "ring");
+  if (eastGate && church && ring) {
+    const envelope = { ...church, hw: church.hw + 2.5, hd: church.hd + 3.0 };
+    const gateBox = (x, z, tx, tz) => ({ x, z, ax: tx, az: tz, hw: 3.2, hd: 8.4 });
+    if (obbOverlap(gateBox(eastGate.x, eastGate.z, eastGate.tx, eastGate.tz), envelope)) {
+      const a = W.wall.pts[eastGate.seg], b = W.wall.pts[(eastGate.seg + 1) % W.wall.pts.length];
+      const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz), nx = -dz / len, nz = dx / len;
+      const side = Math.sign((a.x - WALL_C.x) * nx + (a.z - WALL_C.z) * nz) || 1, tx = nx * side, tz = nz * side;
+      let best = null;
+      for (let along = 10; along <= len - 10; along += 1) {
+        const x = a.x + dx * along / len, z = a.z + dz * along / len;
+        const dist = Math.hypot(x - eastGate.x, z - eastGate.z);
+        if (dist > 45 || obbOverlap(gateBox(x, z, tx, tz), envelope, 0.5)) continue;
+        // This remains a coastal gate (no already-stamped inland moat to undo).
+        if (W.coastS(x, z) < -25 || W.wall.gates.some(g => g !== eastGate && Math.hypot(g.x - x, g.z - z) < 20)) continue;
+        const walk = [-8, -4, 0, 4, 8].every(k => W.baseH(x + tx * k, z + tz * k) > 0.5 && W.coastS(x + tx * k, z + tz * k) < -3.5);
+        if (!walk) continue;
+        const approach = { x: x - tx * 8, z: z - tz * 8 };
+        for (const p of ring.dense) {
+          const distance = Math.hypot(approach.x - p.x, approach.z - p.z);
+          if (distance > 25) continue;
+          // A swept approach width also needs to clear the church, not only its endpoints.
+          const route = { x: (p.x + approach.x) / 2, z: (p.z + approach.z) / 2, ax: distance ? (approach.x - p.x) / distance : tx, az: distance ? (approach.z - p.z) / distance : tz, hw: distance / 2, hd: 2.4 };
+          if (obbOverlap(route, envelope, 0.55)) continue;
+          const cost = dist + distance * 0.5;
+          if (!best || cost < best.cost) best = { x, z, tx, tz, approach, p, cost };
+        }
+      }
+      if (best) {
+        const { x, z, tx, tz, p, approach } = best;
+        const link = addRoad("east-gate-link", "street", 4.8, [[p.x, p.z], [approach.x, approach.z], [x, z], [x + tx * 8, z + tz * 8]]);
+        Object.assign(eastGate, { x, z, tx, tz, approachRoad: link });
+      }
+    }
+  }
+  // A road can cross the middle of a lot while all four corners remain clear. Test the
+  // actual 0.5 m road/plaza raster against the whole oriented footprint, not corner samples.
+  W.roadOverlapsLot = b => {
+    const r = Math.hypot(b.hw, b.hd);
+    const [i0, j0] = cellOf(b.x - r, b.z - r), [i1, j1] = cellOf(b.x + r, b.z + r);
+    for (let j = Math.max(0, j0); j <= Math.min(n - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(n - 1, i1); i++) {
+      if (roadD[j * n + i] >= 0) continue;
+      const dx = GRID.x0 + (i + .5) * GRID.cell - b.x, dz = GRID.z0 + (j + .5) * GRID.cell - b.z;
+      if (Math.abs(dx * b.ax + dz * b.az) <= b.hw && Math.abs(-dx * b.az + dz * b.ax) <= b.hd) return true;
+    }
+    return false;
+  };
+  // Clear genuinely obstructed lots before terrain stamping. No surviving lot is relocated
+  // (old save positions on streets remain meaningful); no new lots are inserted by this pass.
+  W.buildings = W.buildings.filter(b => !W.roadOverlapsLot(b));
+  if (W.landmarks.tavern && !W.buildings.includes(W.landmarks.tavern)) {
+    delete W.landmarks.tavern;
+    chooseTavern();
+  }
+  // The frontage vector originally came from a different road sample than the jittered
+  // lot axis. Make the render frame orthonormal, retaining its road-facing orientation.
+  for (const b of W.buildings) {
+    const sign = Math.sign(-b.az * b.front.nx + b.ax * b.front.nz) || 1;
+    b.front = { nx: -b.az * sign, nz: b.ax * sign };
   }
   // ground height under every building: flatten to the frontage road height (+ small plinth)
   for (const b of W.buildings) {

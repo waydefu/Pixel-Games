@@ -128,6 +128,11 @@ export function buildEcology(scene, W, PLACED, { csm, LIB, mats, townMat, qualit
   const JOBS = new Map(), dummy = new THREE.Object3D();
   const put = (geo, mat, items, o = {}) => { if (!items.length) return; let e = JOBS.get(mat); if (!e) JOBS.set(mat, e = { shadow: o.shadow !== false, jobs: [] }); e.jobs.push({ geo, items: o.tint ? items.map(t => ({ ...t, tint: o.tint(t) })) : items }); };
   const mid = a => a[a.length >> 1] || null;   // a representative item (for screenshots / tests)
+  // Anchor understory at its actual scattered coordinates, not at the parent tree's height.
+  const scatterGround = (t, spread, offset) => {
+    const x = t.x + (rnd() - 0.5) * spread, z = t.z + (rnd() - 0.5) * spread;
+    return { x, y: W.H(x, z) + offset, z };
+  };
   const sample = (fn, step, max) => { const out = []; for (let x = -460; x < 300 && out.length < max; x += step) for (let z = -330; z < 330 && out.length < max; z += step) { const p = fn(x + (rnd() - 0.5) * step, z + (rnd() - 0.5) * step); if (p) out.push(p); } return out; };
 
   // (a) reeds: shallow shore of the bay (|coastS| < 18 m, depth -0.9..-0.05) and the land edge just above it; cattails rarer
@@ -196,15 +201,15 @@ export function buildEcology(scene, W, PLACED, { csm, LIB, mats, townMat, qualit
 
   // (e0) ferns in the beech woods (wide fronds, swaying): about one clump per four trees
   const ferns = [], fernM = swayMat("fern", csm, { roughness: 0.7 }, 0.8);
-  for (const t of PLACED.forest) if ((t.sp === "fBeech" || t.sp === "fOak") && rnd() < 0.3 * q) ferns.push({ x: t.x + (rnd() - 0.5) * 6, y: W.H(t.x, t.z) - 0.02, z: t.z + (rnd() - 0.5) * 6, s: 0.8 + rnd() * 0.6, r: rnd() * 6.28 });
+  for (const t of PLACED.forest) if ((t.sp === "fBeech" || t.sp === "fOak") && rnd() < 0.3 * q) ferns.push({ ...scatterGround(t, 6, -0.02), s: 0.8 + rnd() * 0.6, r: rnd() * 6.28 });
   built.fern = ferns.length; put(fernGeo(mulberry32(12)), fernM, ferns, { shadow: false });
 
   // (e) beech understory: deadwood logs on the forest floor and autumn mushrooms in their shade
   const beech = PLACED.forest.filter(t => t.sp === "fBeech" || t.sp === "fOak");
-  const logItems = beech.filter(() => rnd() < 0.05 * q).map(t => ({ x: t.x + (rnd() - 0.5) * 6, y: W.H(t.x, t.z) + 0.05, z: t.z + (rnd() - 0.5) * 6, s: 0.8 + rnd() * 0.6, r: rnd() * 6.28 }));
+  const logItems = beech.filter(() => rnd() < 0.05 * q).map(t => ({ ...scatterGround(t, 6, 0.05), s: 0.8 + rnd() * 0.6, r: rnd() * 6.28 }));
   const logM = litMat(csm, { color: 0x4b3420, roughness: 0.9 }, "deadwood");
   put(logGeo(), logM, logItems, { cell: 128, radius: 6 }); built.log += logItems.length;
-  const mushItems = beech.filter(() => rnd() < 0.12 * q).map(t => ({ x: t.x + (rnd() - 0.5) * 5, y: W.H(t.x, t.z), z: t.z + (rnd() - 0.5) * 5, s: 0.7 + rnd() * 0.6, r: rnd() * 6.28, red: rnd() < 0.5 }));
+  const mushItems = beech.filter(() => rnd() < 0.12 * q).map(t => ({ ...scatterGround(t, 5, 0), s: 0.7 + rnd() * 0.6, r: rnd() * 6.28, red: rnd() < 0.5 }));
   const mushM = litMat(csm, { roughness: 0.6 }, "mushroom");
   put(mushroomGeo(), mushM, mushItems, { shadow: false, cell: 128, radius: 3, tint: t => (t.red ? [0.85, 0.15, 0.08] : [0.45, 0.3, 0.18]), list: groups.autumn }); built.mush += mushItems.length;
 
@@ -213,7 +218,7 @@ export function buildEcology(scene, W, PLACED, { csm, LIB, mats, townMat, qualit
   for (const [mat, e] of JOBS) { const ents = batchPlace(scene, mat, e.jobs, { dummy, shadow: e.shadow, name: "eco" }); entries.push(...ents); if (mat === mushM) groups.autumn.push(...ents); }
   return {
     built,
-    samples: { hedgeLand: hedgeOut.find(h => W.H(h.x, h.z) > 3 && W.coastS(h.x, h.z) < -60) || null, reed: mid(reeds), cattail: mid(cats), marram: mid(pick("marram")), rocket: mid(pick("rocket")), marsh: mid(marshPts), hedge: mid(hedgeOut), log: mid(logItems), mush: mid(mushItems), beech: mid(beech) },
+    samples: { hedgeLand: hedgeOut.find(h => W.H(h.x, h.z) > 3 && W.coastS(h.x, h.z) < -60) || null, reed: mid(reeds), cattail: mid(cats), marram: mid(pick("marram")), rocket: mid(pick("rocket")), marsh: mid(marshPts), hedge: mid(hedgeOut), fern: mid(ferns), log: mid(logItems), mush: mid(mushItems), beech: mid(beech) },
     // mushrooms only show in autumn (season 2)
     setSeason(season) { for (const e of groups.autumn) e.bm.setVisibleAt(e.id, season === 2); },
     dispose() {},

@@ -7,9 +7,24 @@ export const TIERS = {
 };
 export const TIER_ORDER = ["low", "med", "high", "ultra"];
 const KEY = "aldric.settings.v1";
-export function loadSettings() {
-  const d = { tier: "high", auto: true };
-  try { const s = JSON.parse(localStorage.getItem(KEY) || "null"); if (s && TIERS[s.tier]) return { ...d, ...s }; } catch (e) { /* ignore */ }
-  return d;
+const DEFAULT_SETTINGS = { tier: "high", auto: true };
+export const isTierName = value => typeof value === "string" && Object.hasOwn(TIERS, value);
+// Adaptive resolution must start inside the tier's legal floor, rather than
+// spending 90 costly frames at the ceiling before it is allowed to step down.
+// Manual quality and fixed-size performance captures retain their full target.
+export const initialRenderScale = (auto, fixedSize, floor, target) =>
+  auto && !fixedSize ? Math.min(1, floor / Math.max(target, 1)) : 1;
+function validSettings(s) {
+  return {
+    tier: isTierName(s?.tier) ? s.tier : DEFAULT_SETTINGS.tier,
+    auto: typeof s?.auto === "boolean" ? s.auto : DEFAULT_SETTINGS.auto,
+  };
 }
-export function saveSettings(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* ignore */ } }
+export function loadSettings() {
+  try { return validSettings(JSON.parse(localStorage.getItem(KEY) || "null")); }
+  catch (e) { return { ...DEFAULT_SETTINGS }; }
+}
+export function saveSettings(s) {
+  try { localStorage.setItem(KEY, JSON.stringify(validSettings(s))); return true; }
+  catch (e) { return false; }
+}

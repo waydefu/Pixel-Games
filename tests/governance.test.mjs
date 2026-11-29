@@ -108,7 +108,11 @@ test("Pages waits for mandatory mainline browser verification without duplicate 
   const read=name=>readFileSync(new URL("../.github/workflows/"+name,import.meta.url),"utf8").split(String.fromCharCode(13)).join("");
   const verify=read("verify-mainline.yml"),ci=read("ci.yml"),deploy=read("deploy-pages.yml");
   assert.match(verify,/needs: build/);
-  assert.match(verify,/project: \[desktop-chromium, mobile-chromium\]/);
+  assert.match(verify,/project: desktop-chromium\s+shard: '1\/2'/);
+  assert.match(verify,/project: desktop-chromium\s+shard: '2\/2'/);
+  assert.match(verify,/project: mobile-chromium\s+shard: '1\/1'/);
+  assert.match(verify,/--fully-parallel --workers=1 --shard=\$\{\{ matrix\.shard \}\}/);
+  assert.match(verify,/mainline-evidence-\$\{\{ matrix\.label \}\}/);
   assert.match(verify,/run: npm run test:e2e/);
   assert.doesNotMatch(verify,/inputs\.e2e|scope.outputs|continue-on-error/);
   for (const caller of [ci,deploy]) assert.match(caller,/uses: \.\/\.github\/workflows\/verify-mainline\.yml/);

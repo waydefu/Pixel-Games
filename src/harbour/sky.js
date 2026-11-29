@@ -141,7 +141,7 @@ void main() {
   vec3 d = normalize(vDir);
   vec3 col = skyAt(d);
   // below the horizon: darker ground haze so the dome never shows a hard edge
-  float below = smoothstep(0.0, -0.08, d.y);
+  float below = 1.0 - smoothstep(-0.08, 0.0, d.y);
   col = mix(col, skyAt(normalize(vec3(d.x, 0.002, d.z))) * 0.55, below);
   float sunMu = dot(d, uSunDir), moonMu = dot(d, uMoonDir);
   if (uCapture < 0.5) {
@@ -158,20 +158,21 @@ void main() {
     vec2 mp = vec2(dot(d, mx), dot(d, my)) / 0.0092;
     float z = sqrt(max(0.0, 1.0 - dot(mp, mp)));
     vec3 n = vec3(mp, z);
-    vec3 ld = normalize(vec3(cos(uMoonPhase), 0.15, sin(uMoonPhase)));
-    float lit = smoothstep(-0.05, 0.25, dot(n, ld));
+    vec3 ld = vec3(sin(uMoonPhase), 0.0, cos(uMoonPhase));
+    float lit = smoothstep(-0.02, 0.02, dot(n, ld));
     float maria = 0.65 + 0.35 * fbm(mp * 3.5 + 11.0, 4);
     col += uMoonRad * md * lit * maria * 60.0;
-    col += uMoonRad * exp(-am * 90.0) * 0.4;
+    col += uMoonRad * exp(-am * 90.0) * 0.4 * (0.5 + 0.5 * cos(uMoonPhase));
     // stars (hashed on a sphere grid) + faint milky-way band
     if (uStars > 0.001 && d.y > -0.05) {
       vec3 sp = d * 220.0; vec3 cell = floor(sp), f = fract(sp) - 0.5;
       float h = hash13(cell);
       float mag = pow(h, 22.0);
       float tw = 0.75 + 0.25 * sin(uTime * (2.0 + h * 6.0) + h * 40.0);
-      float star = smoothstep(0.42, 0.0, length(f + (vec3(hash13(cell + 1.7), hash13(cell + 5.3), hash13(cell + 9.1)) - 0.5) * 0.5)) * mag * tw;
+      float star = (1.0 - smoothstep(0.0, 0.42, length(f + (vec3(hash13(cell + 1.7), hash13(cell + 5.3), hash13(cell + 9.1)) - 0.5) * 0.5))) * mag * tw;
       vec3 axis = normalize(vec3(0.35, 0.72, 0.6));
-      float band = exp(-pow(dot(d, axis) * 3.2, 2.0));
+      float axisD = dot(d, axis) * 3.2;
+      float band = exp(-axisD * axisD);
       float mw = band * (0.5 + 0.9 * fbm(d.xz * 5.0 + d.y * 3.0, 5));
       vec3 tint = mix(vec3(1.0, 0.82, 0.65), vec3(0.65, 0.78, 1.0), hash13(cell + 3.3));
       col += uStars * (tint * star * 6.0 + vec3(0.8, 0.85, 1.0) * mw * 0.012);
@@ -231,7 +232,8 @@ function transmittanceToSun(sunElev) {
 export const LAT = 53.9;   // Wismar
 export function sunPosition(hour, dayOfYear = 182, latDeg = LAT) {
   const lat = latDeg * Math.PI / 180, decl = 23.44 * Math.PI / 180 * Math.sin(2 * Math.PI * (284 + dayOfYear) / 365);
-  const H = (hour - 12) * 15 * Math.PI / 180;
+  const localHour = ((hour % 24) + 24) % 24;
+  const H = (localHour - 12) * 15 * Math.PI / 180;
   const sinEl = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(H);
   const el = Math.asin(clamp(sinEl, -1, 1));
   const cosAz = (Math.sin(decl) - Math.sin(el) * Math.sin(lat)) / (Math.cos(el) * Math.cos(lat) + 1e-9);
@@ -265,25 +267,30 @@ export class Sky {
     this.domeMat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: SKY_VS, fragmentShader: SKY_FS, uniforms: this.uniforms, side: THREE.BackSide, depthWrite: false, depthTest: true });
     this.dome = new THREE.Mesh(this.domeGeo, this.domeMat); this.dome.frustumCulled = false; this.dome.renderOrder = -1000; this.dome.scale.setScalar(1);
     // environment capture dome (no sun disc, cheaper clouds)
-    this.capUniforms = { ...this.uniforms, uCapture: { value: 1 } };
+    this.capUniforms = { ...this.uniforms, uCam: { value: new THREE.Vector3() }, uCapture: { value: 1 } };
     this.capMat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: SKY_VS, fragmentShader: SKY_FS, uniforms: this.capUniforms, side: THREE.BackSide, depthWrite: false, depthTest: false });
     this.capScene = new THREE.Scene(); this.capDome = new THREE.Mesh(this.domeGeo, this.capMat); this.capDome.frustumCulled = false; this.capScene.add(this.capDome);
     this.cubeRT = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: false, minFilter: THREE.LinearFilter });
     this.cubeCam = new THREE.CubeCamera(0.1, 10, this.cubeRT);
     this.pmrem = new THREE.PMREMGenerator(renderer);
-    this.envRT = null; this.envKey = "";
+    this.envRT = null;
     this.state = { hour: 12, sunEl: 0.8, sunDir: new THREE.Vector3(0, 1, 0), moonDir: new THREE.Vector3(0, -1, 0), sunColor: new THREE.Color(1, 1, 1), sunIntensity: 10, moonIntensity: 0, nightness: 0, darkness: 0, dayOfYear: 182, ambientLum: 1 };
   }
   renderQuad(mat, rt) {
-    this.quadMesh.material = mat; const prev = this.r.getRenderTarget();
-    this.r.setRenderTarget(rt); this.r.render(this.quadScene, this.quadCam); this.r.setRenderTarget(prev);
+    this.quadMesh.material = mat;
+    const r = this.r, prev = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
+    try {
+      r.setRenderTarget(rt); r.render(this.quadScene, this.quadCam);
+    } finally { r.setRenderTarget(prev, face, mip); }
   }
   /** hour 0-24, cover 0-1 cloud coverage, overcast 0-1 (grey rain sky), time in seconds for animation */
   update(hour, cover, overcast, time, cam, dayOfYear = 182) {
     const sp = sunPosition(hour, dayOfYear), S = this.state;
     S.hour = hour; S.sunEl = sp.el; S.sunDir.copy(sp.dir);
     // moon roughly opposite the sun, a little off the ecliptic
-    const lunar = (dayOfYear % 29.53) / 29.53, mp = sunPosition(hour + 12 - lunar * 24, dayOfYear + 5, LAT);
+    const lunar = ((dayOfYear % 29.53) + 29.53) % 29.53 / 29.53;
+    const phase = lunar * 2 * Math.PI, moonLit = 0.5 + 0.5 * Math.cos(phase);
+    const mp = sunPosition(hour + 12 - lunar * 24, dayOfYear + 5, LAT);
     S.moonDir.copy(mp.dir);
     const T = transmittanceToSun(sp.el), E = E_SUN;
     const sunTint = new THREE.Color(T[0], T[1], T[2]);
@@ -293,13 +300,13 @@ export class Sky {
     const dark = smoothstep(-0.10, -0.30, sp.el);             // true darkness: stars, moonlight (astronomical twilight ends at -18 deg)
     S.nightness = night; S.darkness = dark; S.dayOfYear = dayOfYear;
     const moonUp = smoothstep(-0.02, 0.12, S.moonDir.y);
-    S.moonIntensity = 0.2 * moonUp * Math.max(dark, 0.25 * night) * dim;
+    S.moonIntensity = 0.2 * moonUp * Math.max(dark, 0.25 * night) * dim * moonLit;
     this.skyViewMat.uniforms.uSunElev.value = sp.el;
     this.renderQuad(this.skyViewMat, this.skyRT);
     const u = this.uniforms;
     u.uSunDir.value.copy(S.sunDir); u.uMoonDir.value.copy(S.moonDir);
     u.uSunRad.value.set(T[0] * E, T[1] * E, T[2] * E).multiplyScalar(dim * 0.06 / 0.06);
-    u.uMoonRad.value.set(0.55, 0.62, 0.8).multiplyScalar(0.05 * moonUp);
+    u.uMoonRad.value.set(0.55, 0.62, 0.8).multiplyScalar(0.05 * moonUp); u.uMoonPhase.value = phase;
     u.uTime.value = time; u.uCover.value = cover; u.uOvercast.value = overcast; u.uStars.value = dark * (1 - 0.8 * overcast) * (1 - cover * 0.6);
     u.uCam.value.copy(cam.position);
     this.dome.position.copy(cam.position); this.dome.scale.setScalar(900);
@@ -310,9 +317,31 @@ export class Sky {
     this.cubeCam.position.copy(position);
     this.capUniforms.uCam.value.copy(position);
     this.capDome.scale.setScalar(5);
-    this.cubeCam.update(this.r, this.capScene);
-    const old = this.envRT; this.envRT = this.pmrem.fromCubemap(this.cubeRT.texture); if (old) old.dispose();
-    return this.envRT.texture;
+    // CubeCamera/PMREM mutate renderer state; their normal restoration path
+    // is not reached if render throws. Do not poison later render passes.
+    const r = this.r, prev = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
+    const xr = r.xr.enabled, clear = [r.autoClear, r.autoClearColor, r.autoClearDepth, r.autoClearStencil];
+    const mipUpdate = this.cubeRT.texture.mipmapsAutoUpdate;
+    try {
+      this.cubeCam.update(r, this.capScene);
+      const next = this.pmrem.fromCubemap(this.cubeRT.texture);
+      const old = this.envRT; this.envRT = next; if (old) old.dispose();
+      return next.texture;
+    } finally {
+      r.xr.enabled = xr;
+      [r.autoClear, r.autoClearColor, r.autoClearDepth, r.autoClearStencil] = clear;
+      this.cubeRT.texture.mipmapsAutoUpdate = mipUpdate;
+      r.setRenderTarget(prev, face, mip);
+    }
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.dome.removeFromParent(); this.capDome.removeFromParent(); this.quadMesh.removeFromParent();
+    this.envRT?.dispose(); this.envRT = null; this.pmrem.dispose(); this.cubeRT.dispose();
+    this.transRT.dispose(); this.skyRT.dispose();
+    this.quadGeo.dispose(); this.transMat.dispose(); this.skyViewMat.dispose();
+    this.domeGeo.dispose(); this.domeMat.dispose(); this.capMat.dispose();
   }
 }
 

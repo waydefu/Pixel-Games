@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { bakeTextures, LAYERS, SURF_GLSL, surfUniforms } from "../../src/harbour/textures.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../src/harbour");
@@ -130,5 +131,27 @@ test("main releases the shared pack and its consuming materials outside BFCache"
   assert.match(townmat, /makeTownMaterial\(tex, recipeSeed = 0\)/);
   assert.match(main, /makeTownMaterial\(TEX, 101\)/);
   assert.match(main, /makeTownMaterial\(TEX, 303\)/);
-  assert.match(main, /if \(!event\.persisted\) \{ TEX\.dispose\(\); terrainMat\.dispose\(\); townMat\.dispose\(\); boatMat\.dispose\(\); glassMat\.dispose\(\); \}/);
+  // Execute the actual pagehide callback with tracked resource owners rather
+  // than coupling this lifecycle contract to one line of source formatting.
+  const callback = main.match(/const onPageHide = (event => \{[\s\S]*?\n  \});\n  const onPageShow/)[1];
+  const released = [], obj = id => ({ id, dispose() { released.push(id); } });
+  const noop = () => {}, target = { removeEventListener: noop };
+  const state = {
+    pageHidden: false, hiddenSaved: false, ended: false, saveTimer: 1,
+    frameDriver: { stop: noop }, autosave: () => true,
+    ambience: { ...obj("audio"), suspend: noop }, sky: obj("sky"), weather: obj("weather"), post: obj("post"), OCEAN: obj("ocean"),
+    TEX: obj("pack"), FOL: { rts: [obj("fol0"), obj("fol1")] }, MASKT: obj("mask"), HT: obj("height"), FOREST: obj("forest"), EXCL: obj("exclusion"),
+    csm: { ...obj("csm"), remove: noop }, renderer: obj("renderer"), scene: { environment: {} },
+    terrainMat: obj("terrain"), townMat: obj("town"), boatMat: obj("boat"), glassMat: obj("glass"),
+    disposeSceneMeshes: (_, mats) => mats.forEach(mat => mat.dispose()),
+    clearInterval: noop, removeEventListener: noop, document: target, canvas: target,
+    resize: noop, onPageShow: noop, onVisibility: noop, onContextLost: noop, ensureAudio: noop,
+  };
+  const hide = runInNewContext(`(${callback})`, state);
+  hide({ persisted: true });
+  assert.deepEqual(released, [], "BFCache must retain the actual GPU scene");
+  hide({ persisted: false });
+  assert.deepEqual(released, ["audio", "sky", "weather", "post", "ocean", "pack", "fol0", "fol1", "mask", "height", "forest", "exclusion", "csm", "terrain", "town", "boat", "glass", "renderer"]);
+  hide({ persisted: false });
+  assert.equal(released.length, 18, "final teardown is one-shot");
 });
