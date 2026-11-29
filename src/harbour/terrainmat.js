@@ -44,7 +44,7 @@ Surf triSurf(float id, vec2 uvH, vec2 uvHDx, vec2 uvHDy, vec3 wn, float steep, v
       float yard_ = smoothstep(0.08, 0.5, mk_.b + (nB_ - 0.5) * 0.3) * (1.0 - cob_);
       float verge_ = (1.0 - smoothstep(0.1, 2.2, rdist_ + (nA_ - 0.5) * 1.4)) * (1.0 - cob_) * 0.85;
       float rockW_ = smoothstep(0.20 + (nA_ - 0.5) * 0.08, 0.40, slope_);
-      float sandW_ = smoothstep(1.7 + (nA_ - 0.5) * 0.9, 0.7, vWPos.y) * (1.0 - cob_) * (1.0 - rockW_);
+      float sandW_ = (1.0 - smoothstep(0.7, 1.7 + (nA_ - 0.5) * 0.9, vWPos.y)) * (1.0 - cob_) * (1.0 - rockW_);
       float gravW_ = smoothstep(0.55, 0.8, nC_) * smoothstep(0.1, 0.4, slope_) * (1.0 - rockW_);
       float W_[6]; W_[0] = max(0.0, 1.0 - rockW_ - sandW_ - yard_ - verge_ - cob_); W_[1] = clamp(yard_ + verge_, 0.0, 1.0); W_[2] = rockW_; W_[3] = cob_; W_[4] = gravW_ * 0.8; W_[5] = sandW_;
       float ID_[6]; ID_[0] = ${L.grass}.0; ID_[1] = ${L.dirt}.0; ID_[2] = ${L.rock}.0; ID_[3] = ${L.cobble}.0; ID_[4] = ${L.gravel}.0; ID_[5] = ${L.sand}.0;
@@ -65,7 +65,7 @@ Surf triSurf(float id, vec2 uvH, vec2 uvHDx, vec2 uvHDy, vec3 wn, float steep, v
       tw_ = max(tw_, 1e-4); alb_ /= tw_; rough_ /= tw_; ao_ /= tw_;
       // macro variation: large patches of lighter / drier ground
       alb_ *= 0.82 + 0.36 * nC_ + 0.12 * (nA_ - 0.5);
-      float wet_ = clamp(uWet + smoothstep(0.6, 0.0, vWPos.y) * 0.8, 0.0, 1.0);
+      float wet_ = clamp(uWet + (1.0 - smoothstep(0.0, 0.6, vWPos.y)) * 0.8, 0.0, 1.0);
       alb_ *= 1.0 - 0.42 * wet_; rough_ = mix(rough_, 0.18, wet_ * 0.75);
       alb_ *= mix(vec3(1.0), vec3(1.25, 1.02, 0.7), seasonDry() * (1.0 - sandW_) * (0.5 + 0.5 * nC_));   // dry grass in autumn and winter
       vec2 fuv_ = (xz_ - uForestRect.xy) / uForestRect.z;
@@ -79,7 +79,7 @@ Surf triSurf(float id, vec2 uvH, vec2 uvHDx, vec2 uvHDy, vec3 wn, float steep, v
         alb_ = mix(alb_, lc_ * (0.7 + 0.6 * lh_), ls_ * fo_ * (0.55 + 0.35 * step(1.5, uSeason)) * (1.0 - rockW_) * (1.0 - cob_));
         float cl_ = smoothstep(0.62, 0.78, tNoise(xz_ * 0.35 + 30.0)) * (1.0 - fo_) * smoothstep(0.96, 0.99, wn_.y) * (1.0 - sandW_) * (1.0 - cob_) * step(0.5, 1.0 - step(2.5, uSeason));
         alb_ = mix(alb_, vec3(0.1, 0.22, 0.06) * (0.9 + 0.3 * tNoise(xz_ * 14.0)), cl_ * 0.5); }
-      float marsh_ = smoothstep(2.2, 1.6, vWPos.y) * smoothstep(0.3, 0.6, vWPos.y) * smoothstep(0.985, 0.997, wn_.y) * (1.0 - sandW_) * (1.0 - cob_) * (1.0 - fo_) * step(4.0, rdist_);
+      float marsh_ = (1.0 - smoothstep(1.6, 2.2, vWPos.y)) * smoothstep(0.3, 0.6, vWPos.y) * smoothstep(0.985, 0.997, wn_.y) * (1.0 - sandW_) * (1.0 - cob_) * (1.0 - fo_) * step(4.0, rdist_);
       alb_ = mix(alb_, vec3(0.34, 0.4, 0.28), marsh_ * 0.7);                                                              // salt marsh: grey-green short turf
       diffuseColor.rgb = alb_ * mix(1.0, ao_, 0.55);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.70, 0.73, 0.78), uSnow * smoothstep(0.6, 0.85, wn_.y) * (0.75 + 0.25 * nB_));   // snow cover on upward faces

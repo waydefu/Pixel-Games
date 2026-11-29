@@ -19,7 +19,7 @@ function lcg(seed) { let s = seed >>> 0; const rand = () => ((s = (1664525 * s +
 class Cascade {
   constructor(cfg, seed) {
     const n = cfg.n, N = n * n, L = cfg.L, band = cfg.band; this.n = n; this.L = L; this.band = band; this.N = N; this.targetRms = cfg.rms; this.every = cfg.every || 1;
-    const rng = lcg(seed), wind = Math.sqrt(9.0 * L / 1.0);   // only used for the calibration below; the shape comes from L
+    const rng = lcg(seed);
     this.kx = new Float32Array(N); this.kz = new Float32Array(N); this.om = new Float32Array(N); this.fx = new Float32Array(N); this.fz = new Float32Array(N);
     this.h0r = new Float32Array(N); this.h0i = new Float32Array(N); this.conj = new Int32Array(N);
     const isChop = band === "chop", kNyq = Math.PI * n / L;
@@ -47,7 +47,6 @@ class Cascade {
       const a = Math.sqrt(ph * 0.5);
       this.h0r[i] = rng.gauss() * a; this.h0i[i] = rng.gauss() * a;
     }
-    this.scale = 1;
     // radix-2 tables
     this.swapA = []; this.swapB = []; for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { this.swapA.push(i); this.swapB.push(j); } }
     this.swapA = Int32Array.from(this.swapA); this.swapB = Int32Array.from(this.swapB);
@@ -58,7 +57,7 @@ class Cascade {
     this.tex = new THREE.DataTexture(this.out, n, n, THREE.RGBAFormat, THREE.FloatType);
     this.tex.minFilter = this.tex.magFilter = THREE.NearestFilter; this.tex.wrapS = this.tex.wrapT = THREE.RepeatWrapping; this.tex.generateMipmaps = false; this.tex.needsUpdate = true;
     this.update(0, true);
-    // calibrate the height RMS of the first frame to the tier's target (linear, so the scale holds for every t)
+    // Calibrate the initial spatial height RMS to the tier target; subsequent frames keep the same spectrum scale.
     let s2 = 0; for (let i = 0; i < N; i++) s2 += this.out[i * 4] * this.out[i * 4];
     const rms = Math.sqrt(s2 / N);
     if (rms > 1e-9 && !isChop) { const f = this.targetRms / rms; for (let i = 0; i < N; i++) { this.h0r[i] *= f; this.h0i[i] *= f; } }
@@ -82,14 +81,16 @@ class Cascade {
       // H(k,t) = h0(k) e^{i w t} + conj(h0(-k)) e^{-i w t}
       const c = Math.cos(om[i] * t), s = Math.sin(om[i] * t);
       const ar = h0r[i], ai = h0i[i], br = h0r[j], bi = h0i[j];
-      const r = (ar + br) * c - (ai - bi) * s, q = (ar - br) * s + (ai + bi) * c;
+      // The imaginary component of h0(-k) is conjugated before multiplication
+      // by e^{-i wt}. Expanding the two products makes H(-k) = conj(H(k)).
+      const r = (ar + br) * c - (ai + bi) * s, q = (ar - br) * s + (ai - bi) * c;
       if (!chop) { re[i] = r; im[i] = q; }
       dxr[i] = -q * fx[i] - r * fz[i]; dxi[i] = r * fx[i] - q * fz[i];
     }
     for (let y = 0; y < n; y++) this.ifft1(dxr, dxi, y * n, 1);
     for (let x = 0; x < n; x++) this.ifft1(dxr, dxi, x, n);
     if (!chop) { for (let y = 0; y < n; y++) this.ifft1(re, im, y * n, 1); for (let x = 0; x < n; x++) this.ifft1(re, im, x, n); }
-    const mask = n - 1, inv = 1 / (this.L / n) / N * n;   // displacement / height in metres (texel scale)
+    const mask = n - 1;   // displacement / height in metres (texel scale)
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const i = y * n + x, ix = y * n + ((x + 1) & mask), iz = ((y + 1) & mask) * n + x, o = i * 4;
       const dxv = dxr[i] * N, dzv = dxi[i] * N;
@@ -97,7 +98,7 @@ class Cascade {
       out[o] = chop ? 0 : re[i] * N; out[o + 1] = dxv; out[o + 2] = dzv;
       out[o + 3] = Math.max(0, Math.min(1, -(dxx + dzz) * 0.55));   // crest convergence (whitecap source)
     }
-    void inv; void initial;
+    void initial;
     this.tex.needsUpdate = true;
   }
   // bilinear, wrapped, on the CPU copy: channel 0 height, 1/2 horizontal displacement
@@ -107,14 +108,25 @@ class Cascade {
     const a = (j0 & m) * n, b = ((j0 + 1) & m) * n, ca = i0 & m, cb = (i0 + 1) & m, O = this.out;
     return (O[(a + ca) * 4 + ch] * (1 - u) + O[(a + cb) * 4 + ch] * u) * (1 - v) + (O[(b + ca) * 4 + ch] * (1 - u) + O[(b + cb) * 4 + ch] * u) * v;
   }
+  // Fetch the three displacement channels with the same four wrapped texels.
+  // A surface probe used to repeat these coordinate/weight calculations for each channel.
+  addRest(x, z, out) {
+    const n = this.n, f = ((x / this.L) % 1 + 1) % 1 * n - 0.5, g = ((z / this.L) % 1 + 1) % 1 * n - 0.5;
+    const i0 = Math.floor(f), j0 = Math.floor(g), u = f - i0, v = g - j0, m = n - 1;
+    const a = (j0 & m) * n, b = ((j0 + 1) & m) * n, ca = i0 & m, cb = (i0 + 1) & m, O = this.out;
+    const i00 = (a + ca) * 4, i10 = (a + cb) * 4, i01 = (b + ca) * 4, i11 = (b + cb) * 4;
+    for (let ch = 0; ch < 3; ch++) {
+      out[ch] += (O[i00 + ch] * (1 - u) + O[i10 + ch] * u) * (1 - v) + (O[i01 + ch] * (1 - u) + O[i11 + ch] * u) * v;
+    }
+  }
 }
 
 export const CHOP = 0.5;   // horizontal displacement scale (choppiness); keeps Jacobian folds for whitecaps from firing on every crest
 export class SpectralOcean {
   // tier: 'low' | 'med' | 'high' | 'ultra'. damp(x,z) -> 0..1 (shallow water and harbour calm, same formula as the shader); fadeOf(c) -> [near, far] distances
   constructor(tier = "high", { damp = () => 1 } = {}) {
-    this.tier = tier; this.cfg = OCEAN_TIERS[tier] || OCEAN_TIERS.high; this.damp = damp; this.cascades = this.cfg.map((c, i) => new Cascade(c, 1000 + i * 77));
-    this.sea = 1; this.frame = 0; this.cpuMs = 0; this.cpuMsMax = 0; this.lastT = 0;
+    this.tier = Object.hasOwn(OCEAN_TIERS, tier) ? tier : "high"; this.cfg = OCEAN_TIERS[this.tier]; this.damp = damp; this.cascades = this.cfg.map((c, i) => new Cascade(c, 1000 + i * 77));
+    this.sea = 1; this.surfaceScratch = [0, 0, 0]; this.frame = 0; this.cpuMs = 0; this.cpuMsMax = 0; this.lastT = 0;
   }
   // called every frame; cascades with 'every' > 1 update on their own schedule (low tier: every other frame)
   update(t, sea = 1) {
@@ -123,22 +135,24 @@ export class SpectralOcean {
     this.lastT = t; const ms = performance.now() - t0; this.cpuMs = this.cpuMs * 0.9 + ms * 0.1; this.cpuMsMax = Math.max(this.cpuMsMax, ms);
   }
   // sum of cascades at rest position (x,z): height and horizontal displacement, damped like the vertex shader
-  rest(x, z) {
-    let h = 0, dx = 0, dz = 0;
-    for (const c of this.cascades) { h += c.sample(x, z, 0); dx += c.sample(x, z, 1); dz += c.sample(x, z, 2); }
+  rest(x, z, out = [0, 0, 0]) {
+    out[0] = out[1] = out[2] = 0;
+    for (const c of this.cascades) c.addRest(x, z, out);
     const d = this.damp(x, z) * this.sea;
-    return [h * d, dx * d * CHOP, dz * d * CHOP];
+    out[0] *= d; out[1] *= d * CHOP; out[2] *= d * CHOP;
+    return out;
   }
   // surface height at the displaced position of (x,z): invert X + D(X) = (x,z) with two fixed-point steps
   heightAt(x, z) {
     let X = x, Z = z;
-    for (let it = 0; it < 2; it++) { const [, dx, dz] = this.rest(X, Z); X = x - dx; Z = z - dz; }
-    return this.rest(X, Z)[0];
+    const out = this.surfaceScratch;
+    for (let it = 0; it < 2; it++) { this.rest(X, Z, out); X = x - out[1]; Z = z - out[2]; }
+    return this.rest(X, Z, out)[0];
   }
   sampleSurface(x, z, out) {
     const h = this.heightAt(x, z), e = 0.5;
     out.y = h; out.sx = (this.heightAt(x + e, z) - this.heightAt(x - e, z)) / (2 * e); out.sz = (this.heightAt(x, z + e) - this.heightAt(x, z - e)) / (2 * e);
     return out;
   }
-  dispose() { for (const c of this.cascades) c.tex.dispose(); }
+  dispose() { if (this.disposed) return; this.disposed = true; for (const c of this.cascades) c.tex.dispose(); }
 }

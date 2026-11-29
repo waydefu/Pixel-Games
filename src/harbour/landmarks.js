@@ -1,6 +1,6 @@
 // Landmarks: church, guildhall turret, curtain wall with towers and gates, hilltop castle ruin, stone quay wall and timber piers.
 import { L } from "./textures.js";
-import { MeshBuilder, cross, sub, norm, dot } from "./mesh.js";
+import { MeshBuilder, cross, sub, dot } from "./mesh.js";
 import { houseGeometry } from "./houses.js";
 import { mulberry32, clamp, lerp, smoothstep } from "./util.js";
 
@@ -39,14 +39,29 @@ function crenels(T, p, q, y, count, w, h, d, outerN, mat, tint) {
   }
 }
 
+/** The XZ footprint of one solid rendered span; all walk collision uses this same geometry. */
+function addSpanCollider(colliders, a, b, thickness, kind) {
+  if (!colliders) return;
+  const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+  if (len > 1e-6) colliders.push({ x: (a[0] + b[0]) / 2, z: (a[1] + b[1]) / 2, ax: dx / len, az: dz / len, hw: len / 2, hd: thickness / 2, kind });
+}
+
 /** stone wall run following the terrain, outer side chosen by the centre point */
 function wallRun(T, H, a, b, height, thick, centre, mat, tint, opts = {}) {
   const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), n = Math.max(1, Math.round(len / 3.2)), seg = len / n;
   const nx = -dz / len, nz = dx / len, mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   const sg = ((mid[0] - centre[0]) * nx + (mid[1] - centre[1]) * nz) >= 0 ? 1 : -1, on = [nx * sg, nz * sg];
+  let solidStart = null, solidEnd = null;
+  const closeSolidSpan = () => {
+    if (solidStart) addSpanCollider(opts.colliders, solidStart, solidEnd, thick, opts.kind);
+    solidStart = solidEnd = null;
+  };
   for (let i = 0; i < n; i++) {
     const t0 = i / n, t1 = (i + 1) / n, p = [a[0] + dx * t0, a[1] + dz * t0], q = [a[0] + dx * t1, a[1] + dz * t1];
-    if (opts.skip && opts.skip(p, q)) continue;
+    // Merge consecutive solid slices into one OBB without bridging any skipped gate/breach.
+    if (opts.skip && opts.skip(p, q)) { closeSolidSpan(); continue; }
+    if (!solidStart) solidStart = p;
+    solidEnd = q;
     const hh = Math.max(H(p[0], p[1]), H(q[0], q[1]), H(mid[0], mid[1])), lo = Math.min(H(p[0], p[1]), H(q[0], q[1])) - 1.2, top = hh + height + (opts.step ? Math.round((hh) / 1.5) * 0 : 0);
     const zb = Math.min(H(p[0], p[1]), H(q[0], q[1])) + 1.5;   // stone plinth (1.5 m) below the brick
     const hf = thick / 2, A0 = [p[0] + on[0] * hf, p[1] + on[1] * hf], B0 = [q[0] + on[0] * hf, q[1] + on[1] * hf], A1 = [p[0] - on[0] * hf, p[1] - on[1] * hf], B1 = [q[0] - on[0] * hf, q[1] - on[1] * hf];
@@ -79,6 +94,7 @@ function wallRun(T, H, a, b, height, thick, centre, mat, tint, opts = {}) {
       }
     }
   }
+  closeSolidSpan();
 }
 
 function roundTower(T, H, x, z, r, h, mat, tint, roofMat, roofTint, ruined = false, rnd = Math.random) {
@@ -102,11 +118,13 @@ function buildChurch(ch, cfg, C, out) {
     const c = C.at(ch.x, ch.z), T = c.T, G = c.G, y0 = ch.y0;
     const f = [-ch.az, ch.ax]; T.setFrame(ch.x, ch.z, ch.ax, ch.az, f[0], f[1], y0); G.setFrame(ch.x, ch.z, ch.ax, ch.az, f[0], f[1], y0);
     const stone = o(L.brick, [1.02, 0.97, 0.9]);
+    const solid = (cx, cz, hw, hd) => out.colliders.push({ x: ch.x + ch.ax * cx - ch.az * cz, z: ch.z + ch.az * cx + ch.ax * cz, ax: ch.ax, az: ch.az, hw, hd, kind: "church" });
     const hall = (x0, x1, hz, h, name) => {   // stone box (four walls) with plinth
       T.quad([x0, -1.5, hz], [x1, -1.5, hz], [x1, h, hz], [x0, h, hz], { ...stone, aoB: 0.7, uvFn: p => [p[0], p[1]] });
       T.quad([x1, -1.5, -hz], [x0, -1.5, -hz], [x0, h, -hz], [x1, h, -hz], { ...stone, aoB: 0.7, uvFn: p => [-p[0], p[1]] });
       T.quad([x1, -1.5, hz], [x1, -1.5, -hz], [x1, h, -hz], [x1, h, hz], { ...stone, aoB: 0.7, uvFn: p => [p[2] + 17, p[1]] });
       T.quad([x0, -1.5, -hz], [x0, -1.5, hz], [x0, h, hz], [x0, h, -hz], { ...stone, aoB: 0.7, uvFn: p => [-p[2], p[1]] });
+      solid((x0 + x1) / 2, 0, (x1 - x0) / 2, hz);
       void name;
     };
     const { naveX0, naveX1, naveH, naveHz, chX1, chH, chHz, twX0, twX1, twH, twHz } = cfg;
@@ -131,6 +149,7 @@ function buildChurch(ch, cfg, C, out) {
     // buttresses
     const bH = naveH * 0.82;
     for (let i = 0; i <= 4; i++) for (const s of [1, -1]) { const cx = naveX0 + 0.8 + i * 4.6; T.box(cx, bH / 2, s * (naveHz + 0.45), 1.1, bH, 1.1, o(L.brick, [1, 0.97, 0.92], 1, { faces: "+x-x+y+z-z" })); T.box(cx, bH + 0.2, s * (naveHz + 0.45), 1.5, 0.4, 1.5, o(L.brick, [1, 0.97, 0.92], 1, { faces: "+x-x+y+z-z" }));
+      solid(cx, s * (naveHz + 0.45), 0.55, 0.55);
       if (cfg.flying) T.beam([cx, bH - 0.6, s * (naveHz + 0.45)], [cx, naveH * 0.66, s * (naveHz + 0.1)], 0.45, 0.5, { mat: L.brick, tint: [1, 0.97, 0.92], up: [0, 1, 0], faces: "ABCD", ao: 1 }); }
     // west door in the tower, south door in the nave
     {
@@ -154,9 +173,8 @@ function buildChurch(ch, cfg, C, out) {
     T.beam([(twX0 + twX1) / 2, twH + SP + 0.4, 0], [(twX0 + twX1) / 2, twH + SP + 3.0, 0], 0.16, 0.16, { mat: L.beam, tint: [0.4, 0.4, 0.45], up: [1, 0, 0], faces: "ABCD", ao: 1 });
     T.beam([(twX0 + twX1) / 2, twH + SP + 2.2, -0.7], [(twX0 + twX1) / 2, twH + SP + 2.2, 0.7], 0.14, 0.14, { mat: L.beam, tint: [0.4, 0.4, 0.45], up: [0, 1, 0], faces: "ABCD", ao: 1 });
     // south porch
-    { const px = -1.5; T.box(px, 1.8, naveHz + 1.6, 3.6, 3.6, 3.2, o(L.brick, [1, 0.97, 0.9], 1, { faces: "+x-x+z" })); gable(T, px - 1.8, px + 1.8, 1.7, 3.6, 1.3, 0.35, 0.15, L.slate, [1, 1, 1.05], { noEnds: false }); }
+    { const px = -1.5; T.box(px, 1.8, naveHz + 1.6, 3.6, 3.6, 3.2, o(L.brick, [1, 0.97, 0.9], 1, { faces: "+x-x+z" })); gable(T, px - 1.8, px + 1.8, 1.7, 3.6, 1.3, 0.35, 0.15, L.slate, [1, 1, 1.05], { noEnds: false }); solid(px, naveHz + 1.6, 1.8, 1.6); }
     T.resetFrame(); G.resetFrame();
-    out.colliders.push({ x: ch.x, z: ch.z, ax: ch.ax, az: ch.az, hw: (chX1 - twX0) / 2, hd: Math.max(naveHz, twHz) + 0.5 });
     if (cfg.main) out.church = { x: ch.x, z: ch.z, y: y0 };
 }
 
@@ -195,15 +213,19 @@ export function buildLandmarks(W, C, detail = 2) {
     for (let k = 0; k < pts.length; k++) {
       const [x, z] = pts[k], cc = C.at(x, z), y = W.H(x, z);
       cc.T.beam([x, y - 0.1, z], [x, y + 1.25, z], 0.14, 0.14, { mat: L.beam, tint: [0.75, 0.62, 0.48], up: [0, 1, 0], faces: "ABCD", ao: 1 });
+      out.colliders.push({ x, z, ax: 1, az: 0, hw: 0.07, hd: 0.07, kind: "garden-post" });
       const [nx, nz] = pts[(k + 1) % pts.length];
       if (k === 0 || k === 4) continue;   // gap on the south/west side (gate)
+      addSpanCollider(out.colliders, [x, z], [nx, nz], 0.08, "garden-rail");
       for (const hgt of [0.55, 1.0]) cc.T.beam([x, y + hgt, z], [nx, W.H(nx, nz) + hgt, nz], 0.08, 0.08, { mat: L.beam, tint: [0.75, 0.62, 0.48], up: [0, 1, 0], faces: "ABCD", ao: 1 });
     }
   }
   // ------------------------------------------------------------------ guildhall (stone hall + clock turret)
   {
     const gh = W.landmarks.guildhall, sq = W.square, c = C.at(gh.x, gh.z);
-    const toSq = norm([sq.x - gh.x, 0, sq.z - gh.z]);
+    // Face the market but stay perpendicular to the hall's lot axis (rendering and collision agree).
+    const sign = Math.sign(-(sq.x - gh.x) * gh.az + (sq.z - gh.z) * gh.ax) || 1;
+    const toSq = [-gh.az * sign, 0, gh.ax * sign];
     const b = { ...gh, kind: "stone", floors: 3, w: gh.w, d: gh.d, y0: gh.y0, front: { nx: toSq[0], nz: toSq[2] }, seed: 4242 };
     const r = houseGeometry(c.T, c.G, b, detail);
     const T = c.T; T.setFrame(gh.x, gh.z, gh.ax, gh.az, toSq[0], toSq[2], gh.y0);
@@ -244,7 +266,7 @@ export function buildLandmarks(W, C, detail = 2) {
     const nearGate = (p) => gateCentres.some(g => Math.hypot(p[0] - g.x, p[1] - g.z) < 5.6);
     for (let k = 0; k < pts.length; k++) {   // closed loop
       const a = [pts[k].x, pts[k].z], b = [pts[(k + 1) % pts.length].x, pts[(k + 1) % pts.length].z], c = C.at((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
-      wallRun(c.T, H, a, b, 7.2, 2.2, centre, L.brick, [0.6, 0.46, 0.42], { skip: (p, q) => nearGate([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]) });
+      wallRun(c.T, H, a, b, 7.2, 2.2, centre, L.brick, [0.6, 0.46, 0.42], { skip: (p, q) => nearGate([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]), colliders: out.colliders, kind: "curtain-wall" });
     }
     for (let k = 0; k < pts.length; k++) {   // one tower per wall vertex (~44 m apart)
       const p = pts[k], c = C.at(p.x, p.z);
@@ -279,7 +301,7 @@ export function buildLandmarks(W, C, detail = 2) {
     for (let i = 0; i < n; i++) {
       const a = ring[i], b = ring[(i + 1) % n], cc = C.at((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
       if (i === 3) continue;   // breach
-      wallRun(cc.T, H, a, b, 9, 2.6, [cx, cz], L.rubble, [1, 0.97, 0.92], { noCrenels: i % 3 === 0 });
+      wallRun(cc.T, H, a, b, 9, 2.6, [cx, cz], L.rubble, [1, 0.97, 0.92], { noCrenels: i % 3 === 0, colliders: out.colliders, kind: "castle-wall" });
     }
     for (let i = 0; i < n; i++) { const t = C.at(ring[i][0], ring[i][1]); roundTower(t.T, H, ring[i][0], ring[i][1], 4.6, 13 - (i % 3) * 2.5, L.rubble, [1, 0.97, 0.92], i % 4 === 1 ? L.slate : null, [0.9, 0.95, 1.05], i % 3 === 2, rnd); out.colliders.push({ x: ring[i][0], z: ring[i][1], ax: 1, az: 0, hw: 4.6, hd: 4.6 }); }
     // keep
@@ -354,8 +376,10 @@ export function buildHarbour(W, C) {
     const p = pickAt(f); if (!p) continue;
     const L = landAt(p, 15); if (!free(L.x, L.z, 10)) continue;
     const sd = L.sd, b = { kind: "warehouse", x: L.x, z: L.z, ax: -sd[1], az: sd[0], hw: 3.25, hd: 5, w: 6.5, d: 10, floors: 3, front: { nx: sd[0], nz: sd[1] }, y0: QY - 0.05, seed: 9100 + nSp, district: "quay", road: "quay" };
+    // The decorative harbour pass must not immediately re-block a repaired street. W.buildings
+    // already supplies the resulting warehouse's collision, so do not register it twice.
+    if (W.roadOverlapsLot(b)) continue;
     const cc = C.at(L.x, L.z); houseGeometry(cc.T, cc.G, b, 2); W.buildings.push(b); nSp++;
-    out.colliders.push({ x: L.x, z: L.z, ax: b.ax, az: b.az, hw: 3.4, hd: 5.2 });
   }
   // fish market: open timber shed (posts, wide roof, trestle and crates)
   {

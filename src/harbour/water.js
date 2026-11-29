@@ -2,9 +2,9 @@
 // Beer-Lambert colour; the Gerstner path is kept behind ?gerstner=1. Depth absorption / shore foam from a baked
 // terrain-height texture, premultiplied alpha so shallows show the sea bed while reflections stay intact. Lit by the same PBR/IBL/CSM path as everything else.
 import * as THREE from "three";
-import { patch, AU } from "./materials.js";
+import { patch } from "./materials.js";
 import { TNOISE_GLSL } from "./textures.js";
-import { OCEAN_TIERS } from "./ocean.js";
+import { CHOP } from "./ocean.js";
 
 export const HRECT = { x0: -520, z0: -520, size: 1040, res: 1041 };
 
@@ -24,7 +24,11 @@ function polarGrid(rings = 150, seg = 240, r0 = 1.2, r1 = 15000) {
 
 const WAVES_GLSL = /* glsl */`
 uniform float uSea; uniform float uTime; uniform highp sampler2D uHeight; uniform vec3 uHRect;
-float terrainH(vec2 p) { vec2 uv = (p - uHRect.xy) / uHRect.z; if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return -30.0; return texture(uHeight, uv).r; }
+float terrainH(vec2 p) { vec2 uv = (p - uHRect.xy) / uHRect.z;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -30.0;
+  vec2 n = vec2(textureSize(uHeight, 0));
+  uv = (uv * (n - 1.0) + 0.5) / n;  // baked world endpoints are texel centres
+  return texture(uHeight, uv).r; }
 const vec4 WV[5] = vec4[5](vec4(-0.62, -0.78, 62.0, 0.55), vec4(-0.90, -0.43, 31.0, 0.5), vec4(-0.25, -0.97, 17.0, 0.45), vec4(-0.75, -0.66, 8.3, 0.4), vec4(-0.45, -0.89, 3.6, 0.35));
 float calmAt(vec2 p) { return mix(0.28, 1.0, smoothstep(55.0, 170.0, length(p - vec2(80.0, 125.0)))); }
 void gerstner(vec2 p, float t, float damp, out vec3 disp, out vec2 slope) {
@@ -84,7 +88,7 @@ float fbm3(vec2 p) { return tNoise(p) * 0.5 + tNoise(p * 2.03 + 7.1) * 0.25 + tN
         // shore foam bands + crest foam
         float nz_ = fbm3(xz_ * 0.8 + uTime * 0.05);
         float band_ = smoothstep(0.05, 0.9, 0.9 - depth_ * 0.9 + (sin(uTime * 0.7 - depth_ * 7.0) * 0.25 + nz_ * 0.6 - 0.3));
-        float foam_ = clamp(band_ * smoothstep(1.4, 0.0, depth_) * smoothstep(0.0, 0.05, depth_ + 0.02), 0.0, 1.0);
+        float foam_ = clamp(band_ * (1.0 - smoothstep(0.0, 1.4, depth_)) * smoothstep(0.0, 0.05, depth_ + 0.02), 0.0, 1.0);
         float crest_ = smoothstep(0.72, 1.1, gd_.y / max(0.001, 0.5 * uSea) * 0.5 + 0.5 + (nz_ - 0.5) * 0.3) * smoothstep(0.55, 1.0, uSea) * 0.5 * damp_;
         foam_ = clamp(foam_ + crest_, 0.0, 1.0) * uFoamAmt;
         diffuseColor.rgb = mix(bodyC_, vec3(0.78, 0.82, 0.84), foam_);
@@ -112,7 +116,11 @@ const SPEC_HEAD = (nc) => `
 uniform float uSea; uniform float uTime; uniform highp sampler2D uHeight; uniform vec3 uHRect;   // uCamW / uSunDirW come from the aerial chunk
 uniform float uCL[${nc}]; uniform float uCN[${nc}]; uniform vec2 uCF[${nc}];
 ${Array.from({ length: nc }, (_, c) => `uniform highp sampler2D uCS${c};`).join("\n")}
-float terrainH2(vec2 p) { vec2 uv = (p - uHRect.xy) / uHRect.z; if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return -30.0; return texture(uHeight, uv).r; }
+float terrainH2(vec2 p) { vec2 uv = (p - uHRect.xy) / uHRect.z;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return -30.0;
+  vec2 n = vec2(textureSize(uHeight, 0));
+  uv = (uv * (n - 1.0) + 0.5) / n;  // baked world endpoints are texel centres
+  return texture(uHeight, uv).r; }
 float calmAt2(vec2 p) { return mix(0.5, 1.0, smoothstep(55.0, 170.0, length(p - vec2(80.0, 125.0)))); }
 float dampAt(vec2 p) { return smoothstep(0.1, 2.5, max(-terrainH2(p), 0.0)) * calmAt2(p); }
 vec4 texBi(highp sampler2D s, vec2 p, float n) {   // manual bilinear with texelFetch (no float-filter extension needed); p in texel units
@@ -143,7 +151,7 @@ export function makeWater(W, heightTex, ocean = null) {
         vec3 transformed = position;
         vec3 wp0_ = (modelMatrix * vec4(position, 1.0)).xyz;
         vec4 os_ = oceanSample(wp0_.xz, distance(wp0_, cameraPosition)) * dampAt(wp0_.xz) * uSea;
-        transformed += vec3(os_.y * 0.5, os_.x, os_.z * 0.5);   // sample: x = height, y/z = horizontal displacement
+        transformed += vec3(os_.y * ${CHOP}, os_.x, os_.z * ${CHOP});   // sample: x = height, y/z = horizontal displacement
         vWorld0 = wp0_;
         `);
     sh.fragmentShader = sh.fragmentShader
@@ -160,7 +168,7 @@ float fbm4(vec2 p) { return tNoise(p) * 0.5 + tNoise(p * 2.03 + 7.1) * 0.25 + tN
         // finite differences of the cascade sums at the rest position: height gradient (normal), displacement gradient (Jacobian)
         const float e_ = 0.35;
         vec4 c0 = oceanSample(xz_, dist_), cx1 = oceanSample(xz_ + vec2(e_, 0.0), dist_), cx0 = oceanSample(xz_ - vec2(e_, 0.0), dist_);
-        const float CH_ = 0.5;   // same choppiness as ocean.js CHOP
+        const float CH_ = ${CHOP};   // same choppiness as ocean.js CHOP
         vec4 cz1 = oceanSample(xz_ + vec2(0.0, e_), dist_), cz0 = oceanSample(xz_ - vec2(0.0, e_), dist_);
         vec2 gh_ = vec2(cx1.x - cx0.x, cz1.x - cz0.x) / (2.0 * e_) * damp_;
         float dxx_ = (cx1.y - cx0.y) / (2.0 * e_), dxz_ = (cz1.y - cz0.y) / (2.0 * e_), dzx_ = (cx1.z - cx0.z) / (2.0 * e_), dzz_ = (cz1.z - cz0.z) / (2.0 * e_);
@@ -189,7 +197,7 @@ float fbm4(vec2 p) { return tNoise(p) * 0.5 + tNoise(p * 2.03 + 7.1) * 0.25 + tN
         // shore foam bands (depth) and whitecaps (Jacobian fold + crest convergence), both scaled by the sea state
         float nz_ = fbm4(xz_ * 0.8 + uTime * 0.05);
         float band_ = smoothstep(0.05, 0.9, 0.9 - depth_ * 0.9 + (sin(uTime * 0.7 - depth_ * 7.0) * 0.25 + nz_ * 0.6 - 0.3));
-        float shoreF_ = clamp(band_ * smoothstep(1.4, 0.0, depth_) * smoothstep(0.0, 0.05, depth_ + 0.02), 0.0, 1.0);
+        float shoreF_ = clamp(band_ * (1.0 - smoothstep(0.0, 1.4, depth_)) * smoothstep(0.0, 0.05, depth_ + 0.02), 0.0, 1.0);
         float whiteF_ = max(1.0 - smoothstep(0.42, 0.7, J_), smoothstep(0.5, 0.9, crestA_)) * smoothstep(0.55, 1.0, uSea) * damp_ * smoothstep(2.5, 6.0, depth_) * (0.6 + 0.4 * smoothstep(0.0, 0.6, hTot_ / max(0.05, 0.5 * uSea)));   // whitecaps only on deep water: moats and shallows stay grey
         float foam_ = clamp(max(shoreF_, whiteF_), 0.0, 1.0) * uFoamAmt;
         // subsurface glow on steep crests seen with the sun behind them (wedge absorption x forward scatter, 95-340 m fade)

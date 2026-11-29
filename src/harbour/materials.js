@@ -43,3 +43,24 @@ export function csmify(csm, mat) {
   mat.onBeforeCompile = function (sh, r) { theirs.call(this, sh, r); mine.call(this, sh, r); };
   return mat;
 }
+
+/** End-of-page scene ownership: geometry/materials may be shared by many meshes.
+ * BatchedMesh owns its geometry; InstancedMesh owns its instance buffers. Texture
+ * targets and procedural uniforms remain owned by their creating modules. */
+export function disposeSceneMeshes(scene, extraMaterials = []) {
+  const geometries = new Set(), batchGeometries = new Set(), materials = new Set(extraMaterials), instances = new Set(), lights = new Set();
+  scene.traverse(o => {
+    if (o.geometry) geometries.add(o.geometry);
+    if (o.isBatchedMesh) { instances.add(o); batchGeometries.add(o.geometry); }
+    else if (o.isInstancedMesh) instances.add(o);
+    if (o.isLight) lights.add(o);
+    for (const mat of [o.material, o.customDepthMaterial, o.customDistanceMaterial]) {
+      if (Array.isArray(mat)) mat.forEach(m => materials.add(m));
+      else if (mat) materials.add(mat);
+    }
+  });
+  for (const o of instances) o.dispose();
+  for (const g of geometries) if (!batchGeometries.has(g)) g.dispose();
+  for (const m of materials) m?.dispose();
+  for (const light of lights) light.dispose?.();
+}

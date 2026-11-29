@@ -1,5 +1,11 @@
 > **現行主線 #148**：以 [MAINLINE-MIGRATION](mainline/MAINLINE-MIGRATION.md#ci-契約) 為準。verify-mainline.yml 一次建置單檔，桌面／手機 viewport 跑真正新遊戲，全部成功才部署；required check 名稱保留但新來源是 JS，不宣稱 TS 覆蓋。低檔720–1080、其他1080–1440不為過測試調降。GPU記憶體／烘焙、draw calls、LOD／剔除、陰影／反射、每幀配置、釋放與熱節流仍是效能驗收門檻，SwiftShader或估算不是手機FPS。
 
+## 新主線工程回歸與量測（#150）
+
+- `npm run validate`：保留原語法、Node、build 與單檔預算關卡；擴充真實 seed7 世界/牆門、輸入/船隻/釣魚、存檔/交易/四季、FFT/GLSL、後製/資源/BFCache、設定/模態與量測協議回歸。
+- 原 E2E 保留，新增 modal 互斥、storage fault injection 與桌面真 WebGL context-loss 事件；重載後的真機 GPU 資源重建、熱節流、美術與音訊另留 #120，不以失去 context 後的 UI 顯示稱作原地恢復。
+- [固定鏡頭效能協議](mainline/PERFORMANCE-LAB.md)：`npm run perf:run`，相同版本、指定合法畫質與尺寸、固定鏡頭與時段，保留原始 RAF 與 scene pass 統計；software/未知 GPU 僅 FUNCTIONAL_ONLY，RAF 不等於 GPU 時間。任何硬體比較需同條件，真機另驗。
+
 ## HISTORICAL：以下是舊 HD-2D 品質規範與當時結果
 
 舊 verify.yml、五分片、330kB gzip、HALOFLUX、G2 visualShot 與效能 harness 不再適用新主線；保留原文，不拿舊版 PASS／FAIL 直接套用新遊戲。

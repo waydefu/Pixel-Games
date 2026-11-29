@@ -119,16 +119,37 @@ export class Post {
   }
   setSize(w, h, scale = 1) {
     this.size.set(w, h); this.scale = scale;
-    const sw = Math.max(64, Math.floor(w * scale)), sh = Math.max(64, Math.floor(h * scale));
-    if (this.sceneRT) this.sceneRT.dispose();
-    this.sceneRT = new THREE.WebGLRenderTarget(sw, sh, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: false, samples: this.q.msaa, generateMipmaps: false });
-    for (const t of this.bloomRT) t.dispose();
-    this.bloomRT = [];
+    // A minScale derived from an integer floor can round down one pixel in
+    // binary floating point (e.g. 1080 / native * native → 1079.999…).
+    const sw = Math.max(64, Math.floor(w * scale + 1e-6)), sh = Math.max(64, Math.floor(h * scale + 1e-6));
+    // Three's setSize reallocates backing storage only when dimensions change. Keep
+    // target identity stable, and never allocate a bloom pyramid for the low tier.
+    if (!this.sceneRT) this.sceneRT = new THREE.WebGLRenderTarget(sw, sh, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true, stencilBuffer: false, samples: this.q.msaa, generateMipmaps: false });
+    else if (this.sceneRT.width !== sw || this.sceneRT.height !== sh) this.sceneRT.setSize(sw, sh);
     let bw = sw, bh = sh;
-    for (let i = 0; i < 6; i++) { bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1); this.bloomRT.push(new THREE.WebGLRenderTarget(bw, bh, this.hf)); }
+    if (this.q.bloom) for (let i = 0; i < 6; i++) {
+      bw = Math.max(2, bw >> 1); bh = Math.max(2, bh >> 1);
+      const t = this.bloomRT[i];
+      if (!t) this.bloomRT[i] = new THREE.WebGLRenderTarget(bw, bh, this.hf);
+      else if (t.width !== bw || t.height !== bh) t.setSize(bw, bh);
+    }
     this.comp.uniforms.uRes.value.set(w, h);
   }
-  pass(mat, target) { this.mesh.material = mat; this.r.setRenderTarget(target); this.r.render(this.scene, this.cam); }
+  pass(mat, target, accumulate = false) {
+    // Upsampling uses additive blending into the already populated lower mip. The
+    // renderer's default autoClear erased that mip before blending, defeating it.
+    const r = this.r, wasAutoClear = r.autoClear;
+    const previous = r.getRenderTarget(), face = r.getActiveCubeFace(), mip = r.getActiveMipmapLevel();
+    try {
+      r.autoClear = !accumulate;
+      this.mesh.material = mat; r.setRenderTarget(target); r.render(this.scene, this.cam);
+    } catch (error) {
+      // Successful passes deliberately leave the new target bound; a failed
+      // pass must not leave the renderer pointed at an incomplete target.
+      r.setRenderTarget(previous, face, mip);
+      throw error;
+    } finally { r.autoClear = wasAutoClear; }
+  }
   /** call after the scene has been rendered into post.sceneRT */
   finish(dt, time) {
     const r = this.r;
@@ -139,7 +160,7 @@ export class Post {
         this.down.uniforms.uTex.value = src; this.down.uniforms.uTexel.value.set(1 / sw, 1 / sh); this.down.uniforms.uKaris.value = i === 0 ? 1 : 0;
         this.pass(this.down, t); src = t.texture; sw = t.width; sh = t.height;
       }
-      for (let i = this.bloomRT.length - 1; i > 0; i--) { this.up.uniforms.uTex.value = this.bloomRT[i].texture; this.up.uniforms.uRadius.value = 0.0045 * (1 + (this.bloomRT.length - i) * 0.35); this.pass(this.up, this.bloomRT[i - 1]); }
+      for (let i = this.bloomRT.length - 1; i > 0; i--) { this.up.uniforms.uTex.value = this.bloomRT[i].texture; this.up.uniforms.uRadius.value = 0.0045 * (1 + (this.bloomRT.length - i) * 0.35); this.pass(this.up, this.bloomRT[i - 1], true); }
     }
     const small = this.bloomRT[Math.min(4, this.bloomRT.length - 1)];
     const prev = this.expRT[this.expIdx], next = this.expRT[1 - this.expIdx];
@@ -150,5 +171,13 @@ export class Post {
     u.uScene.value = this.sceneRT.texture; u.uBloom.value = this.q.bloom ? this.bloomRT[0].texture : this.sceneRT.texture; u.uExposure.value = next.texture; u.uTime.value = time;
     u.uBloomK.value = this.q.bloom ? 0.075 : 0;
     this.pass(this.comp, null);
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.sceneRT?.dispose();
+    for (const rt of [...this.bloomRT, ...this.expRT]) rt.dispose();
+    for (const mat of [this.down, this.up, this.expo, this.comp]) mat.dispose();
+    this.geo.dispose();
   }
 }

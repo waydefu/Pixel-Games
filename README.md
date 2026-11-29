@@ -20,9 +20,10 @@ npm ci
 npm run dev
 npm run validate     # 新主線語法、Node 回歸、單檔 build、離線資產／3 MiB 上限
 npm run test:e2e     # 須先 build 及安裝 Playwright Chromium；真 WebGL2/SwiftShader 功能測試
+npm run perf:run     # 固定鏡頭 RAF / 實際 RT / 資源計數；不能取代真機/GPU time
 ```
 
-**不要從 `research/saint-aldric-harbour/` 再建另一份原型。** 原模組與測試已移到正式目錄；研究及未經重建的歷史 HTML 留存但不部署。舊 HD-2D 程式、測試與 `legacy:*` 命令屬歷史工具，不是新遊戲的驗收；舊 `perf:run`／graphics matrix 不可套用新主線，必須另建真機效能 harness。
+**不要從 `research/saint-aldric-harbour/` 再建另一份原型。** 原模組與測試已移到正式目錄；研究及未經重建的歷史 HTML 留存但不部署。舊 HD-2D 程式、測試與 `legacy:*` 命令屬歷史工具，不是新遊戲的驗收；舊 graphics matrix／HD-2D 效能協議不可套用新主線。`npm run perf:run` 已改為聖奧爾德里克港專用固定鏡頭工具；詳見 [量測協議](docs/mainline/PERFORMANCE-LAB.md)。
 
 ## CI 與部署
 
@@ -33,12 +34,13 @@ npm run test:e2e     # 須先 build 及安裝 Playwright Chromium；真 WebGL2/S
 
 ## 操作與存檔
 
-WASD／方向鍵移動、Shift 疾跑、滑鼠環視、E 互動／上下船、F 拿釣竿、左鍵或空白蓄力／拋竿、I 背包、1–4 農具、G 種子、T 時間、R 天氣、M 靜音、Esc 選單。手機用浮動搖桿、觸控環視及右側操作鈕。
+WASD／方向鍵移動、Shift 疾跑、滑鼠環視、E 互動／上下船、F 拿釣竿、左鍵或空白蓄力／拋竿、I 背包、1–4 農具、G 種子、T 時間、R 天氣、M 靜音、Esc 選單。手機用浮動搖桿、觸控環視及右側操作鈕；划船時搖桿上下前進／後退，左右轉向。
 
 存檔沿用 `aldric.save`，設定沿用 `aldric.settings.v1`；支援每 30 秒自動保存、手動保存／讀取、JSON 匯入匯出。舊 HD-2D 釣獲／設定不會自動轉成新存檔，**也不刪除舊資料**。首次使用新主線請開新遊戲；清除網站資料前先匯出備份。完整多存檔尚未實作。
 
 ## 導覽
 
+- [工程團隊整合迭代（#150）](docs/mainline/ENGINEERING-TEAM-2026-11-30.md) · [效能量測協議](docs/mainline/PERFORMANCE-LAB.md)
 - [主線決策、研究依據、回退與驗收](docs/mainline/MAINLINE-MIGRATION.md)
 - [Issues 分流台帳](docs/mainline/ISSUE-TRIAGE.md) · [現行功能](docs/FEATURE-STATUS.json)
 - `src/harbour/`：正式模組；`tests/harbour/`、`e2e/harbour/`：正式回歸。
