@@ -9,6 +9,11 @@ export const TIER_ORDER = ["low", "med", "high", "ultra"];
 const KEY = "aldric.settings.v1";
 const DEFAULT_SETTINGS = { tier: "high", auto: true };
 export const isTierName = value => typeof value === "string" && Object.hasOwn(TIERS, value);
+// Adaptive resolution must start inside the tier's legal floor, rather than
+// spending 90 costly frames at the ceiling before it is allowed to step down.
+// Manual quality and fixed-size performance captures retain their full target.
+export const initialRenderScale = (auto, fixedSize, floor, target) =>
+  auto && !fixedSize ? Math.min(1, floor / Math.max(target, 1)) : 1;
 function validSettings(s) {
   return {
     tier: isTierName(s?.tier) ? s.tier : DEFAULT_SETTINGS.tier,

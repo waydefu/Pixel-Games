@@ -16,7 +16,7 @@ import { buildPlantLibrary, placePlants, buildPlantMeshesInst, buildPlantMeshesB
 import { Weather, Ambience } from "./weather.js";
 import { createGame, bindOcean } from "./game.js";
 import { smoothstep, clamp, lerp } from "./util.js";
-import { TIERS, loadSettings, isTierName } from "./settings.js";
+import { TIERS, loadSettings, isTierName, initialRenderScale } from "./settings.js";
 import { readSave, writeSave, hasSave } from "./save.js";
 import * as SAVE from "./save.js";
 import { createMenu } from "./menu.js";
@@ -163,7 +163,7 @@ async function boot() {
   // Resolution policy per tier (short side, px): low 720-1080, others 1080-1440. Dynamic resolution moves between the tier's floor and its ceiling.
   const diagnosticSide = Q.has("rs") ? Math.round(clamp(num("rs", TIER.minSide), 64, 1440)) : null;
   const MINSIDE = diagnosticSide ?? TIER.minSide, MAXSIDE = diagnosticSide ?? TIER.maxSide;
-  let renderScale = 1, minScale = 1, redraw = true;
+  let renderScale = 1, minScale = 1, firstSizing = true, redraw = true;
   const viewport = new THREE.Vector2();
   const resize = () => {
     if (contextLost) return;
@@ -172,7 +172,12 @@ async function boot() {
     renderer.getSize(viewport);
     // setPixelRatio() would first resize to the old logical dimensions, then setSize() resizes again.
     if (viewport.x !== cssW || viewport.y !== cssH || renderer.getPixelRatio() !== pr) renderer.setDrawingBufferSize(cssW, cssH, pr);
-    minScale = Math.min(1, MINSIDE / target); renderScale = clamp(renderScale, minScale, 1);
+    minScale = Math.min(1, MINSIDE / target);
+    if (firstSizing) {
+      renderScale = initialRenderScale(SET.auto, Q.has("noscale"), MINSIDE, target);
+      firstSizing = false;
+    }
+    renderScale = clamp(renderScale, minScale, 1);
     const w = renderer.domElement.width, h = renderer.domElement.height, aspect = w / h;
     if (camera.aspect !== aspect) { camera.aspect = aspect; camera.updateProjectionMatrix(); csm.updateFrustums(); }
     post.setSize(w, h, renderScale);

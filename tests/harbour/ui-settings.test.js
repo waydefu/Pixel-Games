@@ -1,6 +1,6 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTierName, loadSettings, saveSettings, TIERS, TIER_ORDER } from '../../src/harbour/settings.js';
+import { isTierName, loadSettings, saveSettings, TIERS, TIER_ORDER, initialRenderScale } from '../../src/harbour/settings.js';
 import { prepareQualityChange, resetProgress } from '../../src/harbour/menu.js';
 
 const originals = Object.fromEntries(['localStorage', 'sessionStorage'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
@@ -31,6 +31,14 @@ test('quality-tier URL and storage allowlist rejects all inherited property name
   }
   assert.deepEqual([TIERS.low.minSide, TIERS.low.maxSide], [720, 1080]);
   assert.deepEqual(TIER_ORDER.slice(1).map(v => [TIERS[v].minSide, TIERS[v].maxSide]), [[1080, 1440], [1080, 1440], [1080, 1440]]);
+});
+
+test('adaptive quality begins at the documented floor instead of wasting slow boot frames at the ceiling', () => {
+  assert.equal(initialRenderScale(true, false, 720, 1080), 2 / 3);
+  assert.equal(initialRenderScale(true, false, 720, 720), 1);
+  assert.equal(initialRenderScale(true, false, 1080, 1440), .75);
+  assert.equal(initialRenderScale(false, false, 720, 1080), 1, 'manual quality keeps the full resolution');
+  assert.equal(initialRenderScale(true, true, 720, 1080), 1, 'fixed perf measurements cannot silently reduce the capture');
 });
 
 test('malformed and inherited settings are normalized without injecting unknown fields', () => {

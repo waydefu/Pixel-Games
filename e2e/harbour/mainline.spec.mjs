@@ -23,7 +23,7 @@ async function verifyPausedFrame(page) {
 // Real mainline, full low preset at its specified 720-1080 short-side resolution.
 // No rs/tex/veg overrides, no hidden scene, no mocked WebGL or persistent
 // storage replacement. The isolated storage-error injection tests real UI safeguards.
-test('standalone mainline: offline shaders, controls, inventory, save and reload', async ({ page, context, browserName, isMobile }, testInfo) => {
+test('standalone mainline: offline shaders, controls, inventory and save', async ({ page, context, browserName, isMobile }, testInfo) => {
   const errors = [], requests = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -168,10 +168,40 @@ test('standalone mainline: offline shaders, controls, inventory, save and reload
     await page.locator('#mx').click();
     await page.screenshot({ path: testInfo.outputPath('mainline.png') });
   }
-  // shortcut: mobile/high PNG capture stalls SwiftShader (mobile trace: 105 s).
-  // Keep all functional/shader/resolution checks; add image acceptance on a real GPU.
+  // Mobile/high PNG capture stalls SwiftShader; keep the functional/shader and
+  // resolution checks here, with image acceptance reserved for a real GPU.
+  expect(await page.evaluate(() => localStorage.getItem('pixel-games.legacy.migration-sentinel'))).toBe('preserve');
+  expect(errors).toEqual([]);
+  expect(requests.length).toBeGreaterThan(0);
+  expect(requests.every(u => new URL(u).origin === origin && new URL(u).pathname === '/')).toBe(true);
+});
+
+// Each full scene boot and shader compile is significant work in SwiftShader.
+// Give reload/persistence and loss recovery distinct tests with their own
+// meaningful assertions rather than obscuring a slow 3D frame by extending
+// the shared test timeout or removing acceptance coverage.
+test('saved progress survives full scene rebuild and reload', async ({ page, context }, testInfo) => {
+  const errors = [], requests = [], origin = new URL(testInfo.project.use.baseURL).origin;
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await context.route('**/*', async route => {
+    const url = route.request().url(); requests.push(url);
+    if (new URL(url).origin === origin && new URL(url).pathname === '/') return route.continue();
+    errors.push(`Unexpected asset/network request: ${url}`); return route.abort();
+  });
+  await context.addInitScript(() => localStorage.setItem('pixel-games.legacy.migration-sentinel', 'preserve'));
+  await page.goto('?q=low&debug=1&hour=12', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__ready === true || window.__failed === true, null, { timeout: 150_000 });
+  expect(await page.evaluate(() => window.__ready)).toBe(true);
+  await page.locator('#go').click();
+  await page.locator('#menuBtn').click();
+  await page.locator('#sv').click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('aldric.save')));
+  expect(saved.v).toBe(1);
+  expect(saved.player).toBeTruthy();
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__ready === true || window.__failed === true, null, { timeout: 150_000 });
+  expect(await page.evaluate(() => window.__ready)).toBe(true);
   await page.locator('#cont').click();
   const restored = await page.evaluate(() => window.__game.collect());
   expect(Math.abs(restored.player.x - saved.player.x)).toBeLessThan(.1);
@@ -181,30 +211,32 @@ test('standalone mainline: offline shaders, controls, inventory, save and reload
   expect(errors).toEqual([]);
   expect(requests.length).toBeGreaterThan(0);
   expect(requests.every(u => new URL(u).origin === origin && new URL(u).pathname === '/')).toBe(true);
-  // Test the actual browser's context-loss event at the end of the existing
-  // desktop run; no extra startup or artificial renderer. Rebuilding after
-  // reload and mobile/driver-specific recovery remain separate acceptance.
-  if (!isMobile) {
-    const loss = await page.evaluate(() => {
-      const gl = window.__renderer.getContext();
-      const ext = gl.getExtension('WEBGL_lose_context');
-      if (!ext) return false;
-      ext.loseContext(); return true;
-    });
-    expect(loss).toBe(true);
-    await expect(page.locator('#gpu-recovery')).toBeVisible();
-    const recovery = await page.evaluate(async () => {
-      const before = window.__perfState().frame;
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      return {before, after:window.__perfState().frame, lost:window.__perfState().contextLost,
-        started:window.__game.G.started, paused:window.__game.G.paused,
-        validSave:!!window.__save.readSave()};
-    });
-    expect(recovery.lost && recovery.paused && recovery.validSave).toBe(true);
-    expect(recovery.started).toBe(false);
-    expect(recovery.after).toBe(recovery.before);
-    await retainJSON(testInfo,'context-loss-recovery.json', recovery);
-  }
+});
+
+test('desktop WebGL context loss preserves progress and halts invalid frames', async ({ page, isMobile }, testInfo) => {
+  test.skip(isMobile, 'Desktop WEBGL_lose_context scope; real mobile driver recovery remains NOT RUN');
+  await page.goto('?q=low&debug=1&hour=12', { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__ready === true || window.__failed === true, null, { timeout: 150_000 });
+  expect(await page.evaluate(() => window.__ready)).toBe(true);
+  await page.locator('#go').click();
+  const loss = await page.evaluate(() => {
+    const gl = window.__renderer.getContext(), ext = gl.getExtension('WEBGL_lose_context');
+    if (!ext) return false;
+    ext.loseContext(); return true;
+  });
+  expect(loss).toBe(true);
+  await expect(page.locator('#gpu-recovery')).toBeVisible();
+  const recovery = await page.evaluate(async () => {
+    const before = window.__perfState().frame;
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return {before, after:window.__perfState().frame, lost:window.__perfState().contextLost,
+      started:window.__game.G.started, paused:window.__game.G.paused,
+      validSave:!!window.__save.readSave()};
+  });
+  expect(recovery.lost && recovery.paused && recovery.validSave).toBe(true);
+  expect(recovery.started).toBe(false);
+  expect(recovery.after).toBe(recovery.before);
+  await retainJSON(testInfo,'context-loss-recovery.json', recovery);
 });
 
 // file:// is part of the deliverable, not inferred from a localhost pass.

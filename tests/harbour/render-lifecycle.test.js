@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import * as THREE from 'three';
 import { Post } from '../../src/harbour/post.js';
 import { disposeSceneMeshes } from '../../src/harbour/materials.js';
+import { initialRenderScale } from '../../src/harbour/settings.js';
 
 const main = readFileSync(new URL('../../src/harbour/main.js', import.meta.url), 'utf8');
 
@@ -100,13 +101,15 @@ test('resize updates CSM frustums only for aspect change, preserves tier floor, 
   let w = 300, h = 150, pr = 1, drawingChanges = 0, projectionChanges = 0, shadowChanges = 0, postSizes = [];
   const domElement = { width: 300, height: 150 };
   const state = { contextLost: false, redraw: false, innerWidth: 393, innerHeight: 851, devicePixelRatio: 3, MINSIDE: 1080, MAXSIDE: 1440,
-    renderScale: 1, minScale: 1, viewport: new THREE.Vector2(), clamp: THREE.MathUtils.clamp,
+    renderScale: 1, minScale: 1, firstSizing: true, SET: {auto: true}, Q: { has: () => false }, initialRenderScale,
+    viewport: new THREE.Vector2(), clamp: THREE.MathUtils.clamp,
     renderer: { domElement, getPixelRatio: () => pr, getSize: v => v.set(w, h), setDrawingBufferSize(a, b, c) { w = a; h = b; pr = c; drawingChanges++; domElement.width = Math.floor(a * c); domElement.height = Math.floor(b * c); } },
     camera: { aspect: 1, updateProjectionMatrix() { projectionChanges++; } }, csm: { updateFrustums() { shadowChanges++; } },
     post: { setSize: (...args) => postSizes.push(args) } };
   const resize = runInNewContext(`(${resizeSource})`, state);
   resize();
   assert.equal(domElement.width, 1179); assert.equal(shadowChanges, 1);
+  assert.equal(state.renderScale, 1080 / 1179, 'adaptive rendering begins at the legal floor');
   resize();
   assert.equal(drawingChanges, 1); assert.equal(shadowChanges, 1);
   // Adapt renderScale alone, not the canvas drawing buffer or CSM geometry.
