@@ -195,6 +195,9 @@ test('saved progress survives full scene rebuild and reload', async ({ page, con
   expect(await page.evaluate(() => window.__ready)).toBe(true);
   await page.locator('#go').click();
   await page.locator('#menuBtn').click();
+  await expect(page.locator('#menu')).toHaveClass('on');
+  await page.locator('[data-k="save"]').click();
+  await expect(page.locator('#sv')).toBeVisible();
   await page.locator('#sv').click();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('aldric.save')));
   expect(saved.v).toBe(1);
